@@ -8,6 +8,8 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from advisor import __version__
 
@@ -50,17 +52,12 @@ async def get_health(request: Request) -> Health:
     return Health(status=overall(deps), version=__version__, dependencies=deps)
 
 
-def database_check(database_url: str) -> DependencyCheck:
-    from sqlalchemy import create_engine, text
-
-    engine = create_engine(database_url, pool_pre_ping=True, pool_size=1, max_overflow=0)
-
-    def _ping() -> Status:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        return "ok"
+def database_check(engine: AsyncEngine) -> DependencyCheck:
+    """Ping through the app's shared async engine."""
 
     async def check() -> Status:
-        return await asyncio.to_thread(_ping)
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return "ok"
 
     return check

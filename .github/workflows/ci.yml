@@ -2,8 +2,7 @@ name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  push:  # every branch, so feature branches get the database tests before a PR exists
 
 permissions:
   contents: read
@@ -39,7 +38,7 @@ jobs:
       - run: npx -y @asyncapi/cli config analytics --disable
       - run: npx -y @asyncapi/cli validate specs/asyncapi.yaml
 
-  migrations:
+  database:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -54,12 +53,17 @@ jobs:
           --health-interval 5s --health-retries 20
     env:
       ADVISOR_DATABASE_URL: postgresql+psycopg://advisor:advisor-ci@localhost:5432/advisor
+      # The integration tests create (and drop) their own database on this server.
+      ADVISOR_TEST_DATABASE_URL: postgresql+psycopg://advisor:advisor-ci@localhost:5432/advisor
+      ADVISOR_REQUIRE_DB_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -e backend
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: pip install -e "backend[dev]"
       - name: Apply migrations to a fresh database
         working-directory: backend
         run: alembic upgrade head
@@ -74,3 +78,6 @@ jobs:
           assert want <= got, want - got
           print("hypertables:", sorted(got))
           EOF
+      - name: Database integration tests
+        working-directory: backend
+        run: pytest tests/db -rs

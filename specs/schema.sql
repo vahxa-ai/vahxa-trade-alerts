@@ -140,6 +140,8 @@ CREATE TABLE instrument_provider_symbol (
 -- =====================================================================
 -- Market data (hypertables)
 -- =====================================================================
+-- OHLC and volume are stored split-adjusted (as traded after splits); adj_close is additionally
+-- dividend-adjusted. Readers wanting fully adjusted prices scale OHLC by adj_close / close.
 CREATE TABLE price_bar (
     symbol    text        NOT NULL,
     interval  text        NOT NULL,               -- 1m, 5m, 1h, 1d ...

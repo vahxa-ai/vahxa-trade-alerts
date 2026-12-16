@@ -447,7 +447,9 @@ paths:
         - $ref: '#/components/parameters/To'
         - name: adjusted
           in: query
-          description: Split/dividend adjusted prices
+          description: |
+            true: split- and dividend-adjusted (OHLC scaled by adjClose / close).
+            false: split-adjusted only, i.e. prices as traded since the last split. Trade plans use these.
           schema: { type: boolean, default: true }
         - $ref: '#/components/parameters/Limit'
       responses:

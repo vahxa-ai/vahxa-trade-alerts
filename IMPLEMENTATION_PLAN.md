@@ -321,3 +321,17 @@ The engine needs no infrastructure, so it was built ahead of Phases 1–2.
 | Market context for the engine: ATR, EMA20, levels, swings, trend, consolidation, σ, ADV | Done | `context.py` |
 | Tests: TA-Lib cross-checks over several random series, hand-computed cases, levels on constructed price paths, bars → context → plan end to end | Done (40 tests) | `backend/tests/indicators/` |
 | `indicator_value` cache writes, relative strength vs. benchmark, pattern detection | To do (with `technicals-mcp`, Phase 3) | |
+
+### Phase 2 (pulled forward): database layer for stored bars
+
+| Item | Status | Where |
+|---|---|---|
+| Async engine per process (psycopg), connection-per-request dependency, health check through it | Done | `backend/src/advisor/db/engine.py`, `api/main.py` |
+| Query-side table definitions, drift test against `schema.sql` | Done | `db/tables.py` |
+| Bar repository: read by range / first N / latest N, dividend-adjusted or as traded; instrument lookup | Done | `marketdata/repository.py` |
+| Idempotent upsert reporting inserted / updated / unchanged (unchanged rows are not rewritten) | Done | same |
+| Stored bars → engine market context (`load_market_context`) | Done | `marketdata/context.py` |
+| Price convention: OHLC split-adjusted, `adj_close` dividend-adjusted | Decided, documented | `schema.sql`, `openapi.yaml` (`adjusted`) |
+| Integration tests on a fresh migrated TimescaleDB per session, rolled back per test | Written; run in CI only (no local Postgres) | `backend/tests/db/` |
+| CI on every branch push; database job runs migrations and integration tests, and fails rather than skips | Done | `.github/workflows/ci.yml` |
+| `GET …/bars`, `GET …/indicators`, `POST /v1/trade-plans/compute` endpoints | To do: next, together with authentication (D7) | |
