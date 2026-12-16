@@ -97,8 +97,9 @@ async def test_indicators_match_full_history(client, seeded, auth_header):
 
     full = (await BarRepository(seeded).get_bars("TEST", "1d")).bars  # adjusted, like the endpoint
     expected = compute(full, ["sma_20", "rsi_14", "macd"])
+    # The API rounds to 6 decimal places, hence an absolute tolerance of half a unit there.
     for key, points in series.items():
-        np.testing.assert_allclose([p["v"] for p in points], expected[key][250:260], rtol=1e-6, err_msg=key)
+        np.testing.assert_allclose([p["v"] for p in points], expected[key][250:260], rtol=0, atol=5e-7, err_msg=key)
 
 
 async def test_indicator_warmup_is_null(client, auth_header):
