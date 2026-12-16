@@ -266,7 +266,7 @@ The trade-plan service is deterministic. Its engine is `backend/src/advisor/trad
 
 When several defaults apply, the first match wins in this order: `scale_in` (position or long-term horizon), `limit_at_support` (range-bound), `breakout` (consolidating), then the EMA20 rules for `pullback` and `market`.
 
-The entry expires after N trading days (intraday 1, swing 5, position 10, long_term 20). An `invalidation` rule, such as "daily close below 95.17 before fill", cancels the setup.
+The entry expires at the close of the Nth trading session after the data's session (intraday 1, swing 5, position 10, long_term 20). Trading days everywhere in §5 are sessions of the instrument's exchange calendar (NYSE rules for US venues, every day for crypto, weekdays for FX and exchanges not yet modelled). An `invalidation` rule, such as "daily close below 95.17 before fill", cancels the setup.
 
 ### 5.2 Stop loss
 
@@ -293,7 +293,7 @@ Risk per share: **R = |entry − stop|**, computed from the rounded prices (§5.
 - Weighted reward:risk = Σ(exitFractionₖ · m_k) must be ≥ `minRewardRisk` (default 2.0); otherwise `actionable=false` with the warning `reward_risk_below_min`.
 - Expected value: EV_R = p·RR − (1 − p), where *p* is the calibrated win probability from C (or the cold-start mapping in §4). The plan must have EV_R > 0; otherwise `actionable=false` with the warning `negative_expected_value`. With no confidence at all (the stateless calculator), EV is not computed and this gate is skipped.
 
-**Warnings.** These make a plan not actionable: `reward_risk_below_min`, `negative_expected_value`, `stop_too_wide`, `position_size_zero`, `short_not_allowed`. These are informational: `no_structural_level`, `low_liquidity`, `earnings_within_horizon` (an earnings date inside the time-stop window; the consolidation veto decides whether that blocks the trade).
+**Warnings.** These make a plan not actionable: `reward_risk_below_min`, `negative_expected_value`, `stop_too_wide`, `position_size_zero`, `short_not_allowed`. These are informational: `no_structural_level`, `low_liquidity`, `earnings_within_horizon` (an earnings date inside the time-stop window; the consolidation veto decides whether that blocks the trade), `stale_data` (at least one completed exchange session is missing after the latest bar).
 
 ### 5.4 Position sizing
 

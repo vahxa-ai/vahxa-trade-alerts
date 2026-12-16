@@ -307,7 +307,7 @@ The engine needs no infrastructure, so it was built ahead of Phases 1–2.
 | Tests: §5.5 golden example, one test per rule, property tests (invariants, long/short mirror) | Done (50 tests) | `backend/tests/tradeplan/` |
 | Spec updated with every rule the engine had to pin down | Done | `ARCHITECTURE.md` §5, `openapi.yaml` `TradePlanParams`, `UI_SPEC.md` mockups |
 | `POST /v1/trade-plans/compute` | To do: the indicator library now builds the engine's inputs from bars; what remains is reading stored bars (needs the database layer) | |
-| Exchange holiday calendar for entry expiry and time stops | To do: weekends are skipped, holidays are not yet | |
+| Exchange holiday calendar for entry expiry and time stops | Done (see below) | |
 
 ### Phase 2 (pulled forward): indicator library
 
@@ -351,5 +351,16 @@ The engine needs no infrastructure, so it was built ahead of Phases 1–2.
 | `POST /v1/trade-plans/compute` (last stored close as price; no confidence, so no EV gate) | Done | `api/trade_plans.py` |
 | Symbols are case-insensitive (upper-cased) | Decided | same |
 | Keycloak dev realm (roles, web + CLI clients with `advisor-api` audience, one user per role) and compose wiring | Written; **not yet run** | `infra/keycloak/`, `infra/docker-compose.yml` |
-| Stale-data warning on computed plans (needs the exchange calendar) | To do | |
+| Stale-data warning on computed plans | Done (see below) | |
 | `vwap` in `getBars`; API-key (`X-API-Key`) authentication for service clients | To do | |
+
+### Phase 2 (pulled forward): exchange calendar
+
+| Item | Status | Where |
+|---|---|---|
+| Session model: sessions, next/previous, add N sessions, open/close in UTC (DST-aware), last completed session, sessions missing | Done | `backend/src/advisor/calendars/base.py` |
+| NYSE rules (also Nasdaq and other US venues): 10 holidays with observance rules, early closes, special closures since 2001; valid 2000-2099 | Done; identical to `exchange_calendars` on every session 2000-2030, open and close times included | `calendars/xnys.py` |
+| Crypto every day; FX and unmodelled exchanges weekdays (flagged approximate) | Done | `calendars/__init__.py` (`calendar_for`) |
+| Engine: entry expires at the close of the Nth session; time-stop earnings window in sessions; `stale_data` warning (informational) when a completed session is missing | Done | `tradeplan/engine.py` |
+| Calendar chosen from the instrument's exchange and asset class | Done | `marketdata/context.py` |
+| Other exchanges (LSE, TSX, ...); future special closures must be added when announced | To do when needed | |

@@ -258,3 +258,71 @@ def test_short_requires_permission(example_ctx):
 def test_invalid_inputs(example_ctx, changes, params, match):
     with pytest.raises(PlanInputError, match=match):
         plan(replace(example_ctx, **changes), **params)
+
+
+# --- exchange calendar ----------------------------------------------------------------------------
+
+
+def _ctx_at(example_ctx, as_of, **kw):
+    from dataclasses import replace
+
+    return replace(example_ctx, as_of=as_of, **kw)
+
+
+def test_entry_expiry_skips_exchange_holidays(example_ctx):
+    from datetime import UTC, datetime
+
+    from advisor.tradeplan import Direction, compute_trade_plan
+
+    ctx = _ctx_at(example_ctx, datetime(2026, 12, 21, 21, tzinfo=UTC))  # Monday before Christmas
+    plan = compute_trade_plan(Direction.long, ctx)
+    # Swing: 5 sessions = Dec 22, 23, 24 (early close), 28, 29. Weekdays alone would give Dec 28.
+    assert plan.entry.valid_until == datetime(2026, 12, 29, 21, tzinfo=UTC)
+
+
+def test_entry_expiry_on_an_early_close(example_ctx):
+    from datetime import UTC, datetime
+
+    from advisor.tradeplan import Direction, compute_trade_plan
+
+    # Thursday Nov 19 + 5 sessions: 20, 23, 24, 25, (26 Thanksgiving) 27 → Friday, 13:00 ET
+    ctx = _ctx_at(example_ctx, datetime(2026, 11, 19, 21, tzinfo=UTC))
+    assert compute_trade_plan(Direction.long, ctx).entry.valid_until == datetime(2026, 11, 27, 18, tzinfo=UTC)
+
+
+def test_crypto_calendar_counts_every_day(example_ctx):
+    from datetime import UTC, datetime
+
+    from advisor.calendars import ALWAYS_OPEN
+    from advisor.tradeplan import Direction, compute_trade_plan
+
+    ctx = _ctx_at(example_ctx, datetime(2026, 12, 21, 21, tzinfo=UTC), calendar=ALWAYS_OPEN)
+    assert compute_trade_plan(Direction.long, ctx).entry.valid_until == datetime(2026, 12, 27, tzinfo=UTC)
+
+
+def test_earnings_window_counts_sessions(example_ctx):
+    from datetime import UTC, date, datetime
+
+    from advisor.tradeplan import Direction, compute_trade_plan
+
+    as_of = datetime(2026, 12, 21, 21, tzinfo=UTC)
+    # Swing time stop = 10 sessions → Jan 6, 2027 (skipping Christmas and New Year's Day).
+    inside = _ctx_at(example_ctx, as_of, next_earnings=date(2027, 1, 6))
+    outside = _ctx_at(example_ctx, as_of, next_earnings=date(2027, 1, 7))
+    assert "earnings_within_horizon" in compute_trade_plan(Direction.long, inside).warnings
+    assert "earnings_within_horizon" not in compute_trade_plan(Direction.long, outside).warnings
+
+
+def test_stale_data_warning(example_ctx):
+    from datetime import UTC, datetime
+
+    from advisor.tradeplan import Direction, compute_trade_plan
+
+    ctx = _ctx_at(example_ctx, datetime(2026, 12, 18, 21, tzinfo=UTC))  # Friday's bar
+    fresh = compute_trade_plan(Direction.long, ctx, now=datetime(2026, 12, 21, 20, 59, tzinfo=UTC))
+    stale = compute_trade_plan(Direction.long, ctx, now=datetime(2026, 12, 21, 21, 1, tzinfo=UTC))
+    unchecked = compute_trade_plan(Direction.long, ctx)
+    assert "stale_data" not in fresh.warnings
+    assert "stale_data" in stale.warnings
+    assert stale.actionable == fresh.actionable  # informational, not blocking
+    assert "stale_data" not in unchecked.warnings

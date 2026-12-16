@@ -34,6 +34,8 @@ class InstrumentRef:
     tick_size: float
     currency: str | None
     active: bool
+    exchange: str | None = None
+    asset_class: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,13 +105,14 @@ class BarRepository:
         self.conn = conn
 
     async def get_instrument(self, symbol: str) -> InstrumentRef | None:
-        q = select(instrument.c.symbol, instrument.c.tick_size, instrument.c.currency, instrument.c.active).where(
-            instrument.c.symbol == symbol
-        )
+        i = instrument.c
+        q = select(i.symbol, i.tick_size, i.currency, i.active, i.exchange, i.asset_class).where(i.symbol == symbol)
         row = (await self.conn.execute(q)).first()
         if row is None:
             return None
-        return InstrumentRef(row.symbol, float(row.tick_size), row.currency, row.active)
+        return InstrumentRef(
+            row.symbol, float(row.tick_size), row.currency, row.active, row.exchange, row.asset_class
+        )
 
     async def get_bars(
         self,

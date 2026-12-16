@@ -1982,7 +1982,7 @@ components:
       type: object
       required: [t, o, h, l, c, v]
       properties:
-        t: { type: string, format: date-time, description: Bar open time (UTC) }
+        t: { type: string, format: date-time, description: "Bar open time (UTC). For 1d and longer bars the session is the UTC date of t." }
         o: { type: number }
         h: { type: number }
         l: { type: number }
@@ -2600,7 +2600,7 @@ components:
         actionable: { type: boolean }
         warnings:
           type: array
-          items: { type: string, examples: [earnings_within_horizon, low_liquidity, reward_risk_below_min, negative_expected_value, stop_too_wide, position_size_zero, short_not_allowed, no_structural_level] }
+          items: { type: string, examples: [earnings_within_horizon, low_liquidity, stale_data, reward_risk_below_min, negative_expected_value, stop_too_wide, position_size_zero, short_not_allowed, no_structural_level] }
         computedAt: { type: string, format: date-time }
 
     # ---------- watchlists

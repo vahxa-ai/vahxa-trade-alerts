@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 
 import numpy as np
 
+from advisor.calendars import NYSE, TradingCalendar
 from advisor.indicators import core
 from advisor.indicators.bars import Bars, InsufficientHistory
 from advisor.indicators.levels import last_swing, support_resistance, swing_points
@@ -57,6 +58,7 @@ def market_context(
     confidence: float | None = None,
     win_probability: float | None = None,
     calibrated: bool = False,
+    calendar: TradingCalendar = NYSE,
 ) -> MarketContext:
     """Derive everything the engine needs from daily bars (oldest first)."""
     if len(bars) < MIN_BARS:
@@ -108,4 +110,5 @@ def market_context(
         win_probability=win_probability,
         confidence=confidence,
         calibrated=calibrated,
+        calendar=calendar,
     )

@@ -19,10 +19,10 @@ def bar(i, close, adj=None, spread=0.01, volume=1e6):
     return BarRow(T0 + timedelta(days=i), close, close * (1 + spread), close * (1 - spread), close, volume, adj)
 
 
-async def add_instrument(conn, symbol="TEST", tick=0.01):
+async def add_instrument(conn, symbol="TEST", tick=0.01, exchange=None):
     await conn.execute(
-        text("INSERT INTO instrument (symbol, asset_class, tick_size) VALUES (:s, 'equity', :t)"),
-        {"s": symbol, "t": tick},
+        text("INSERT INTO instrument (symbol, asset_class, tick_size, exchange) VALUES (:s, 'equity', :t, :e)"),
+        {"s": symbol, "t": tick, "e": exchange},
     )
 
 
@@ -88,21 +88,23 @@ async def test_invalid_interval_and_rows(conn):
 
 
 async def test_instrument_lookup(conn):
-    await add_instrument(conn, "TEST", 0.05)
+    await add_instrument(conn, "TEST", 0.05, exchange="NASDAQ")
     repo = BarRepository(conn)
     inst = await repo.get_instrument("TEST")
     assert (inst.symbol, inst.tick_size, inst.active) == ("TEST", 0.05, True)
+    assert (inst.exchange, inst.asset_class) == ("NASDAQ", "equity")
     assert await repo.get_instrument("NOPE") is None
 
 
 async def test_context_from_stored_bars_to_plan(conn):
-    await add_instrument(conn)
+    await add_instrument(conn, exchange="XNYS")
     t = np.arange(300)
     closes = 50 * np.exp(0.002 * t) * (1 + 0.04 * np.sin(t / 6))
     await BarRepository(conn).upsert_bars("TEST", "1d", "polygon", [bar(i, round(c, 2)) for i, c in enumerate(closes)])
 
     ctx = await load_market_context(conn, "TEST", confidence=0.7)
     assert ctx.tick_size == 0.01
+    assert ctx.calendar.code == "XNYS"
     assert ctx.last_price == pytest.approx(round(closes[-1], 2))
     assert ctx.as_of == T0 + timedelta(days=299)
 

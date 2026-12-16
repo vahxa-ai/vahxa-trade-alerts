@@ -124,6 +124,7 @@ async def test_compute_trade_plan(client, auth_header):
     assert plan["symbol"] == "TEST"
     assert plan["stopLoss"]["price"] < plan["entry"]["price"] < plan["targets"][0]["price"]
     assert plan["positionSizing"]["shares"] > 0
+    assert "stale_data" in plan["warnings"]  # the seeded bars end in 2025
 
     assert (await client.post("/v1/trade-plans/compute", json=body, headers=auth_header("viewer"))).status_code == 403
 

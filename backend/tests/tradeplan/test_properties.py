@@ -142,6 +142,8 @@ def test_short_mirrors_long(ctx, p):
     # Zone midpoints can land on a half tick; compare entry within one tick and the rest exactly
     # when the entries agree.
     assume(abs(m(long_plan.entry.price) - short_plan.entry.price) < 1e-9)
+    # A long target above 2·centre mirrors to a non-positive price, which the short plan drops.
+    assume(all(t.price < 2 * centre for t in long_plan.targets))
     assert abs(m(long_plan.stop.price) - short_plan.stop.price) < 1e-9
     assert [round(m(t.price), 2) for t in long_plan.targets] == [t.price for t in short_plan.targets]
     assert long_plan.entry.type is short_plan.entry.type

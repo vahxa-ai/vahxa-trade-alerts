@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime
 
 from advisor.tradeplan import defaults as D
 from advisor.tradeplan import rounding
@@ -55,15 +55,15 @@ def _beyond(side: _Side, a: float, b: float) -> bool:
     return side.s * (a - b) > 0
 
 
-def add_trading_days(start: datetime, days: int) -> datetime:
-    """Add weekdays. Exchange holidays are not modelled yet (needs the exchange calendar)."""
-    d = start
-    added = 0
-    while added < days:
-        d += timedelta(days=1)
-        if d.weekday() < 5:
-            added += 1
-    return d
+def data_session(ctx: MarketContext) -> date:
+    """The session the context's data belongs to: the UTC date of ``as_of``."""
+    return ctx.as_of.astimezone(UTC).date()
+
+
+def session_close_after(ctx: MarketContext, sessions: int) -> datetime:
+    """Close (UTC) of the ``sessions``-th session after the data's session."""
+    cal = ctx.calendar
+    return cal.close(cal.add_sessions(data_session(ctx), sessions))
 
 
 def _fmt(x: float, tick: float) -> str:
@@ -136,7 +136,7 @@ def _entry(
     """Return the entry and the price used for risk calculations (both rounded to tick)."""
     side = _side(direction, ctx)
     tick, atr, price = ctx.tick_size, ctx.atr, ctx.last_price
-    valid_until = add_trading_days(ctx.as_of, D.ENTRY_VALID_BARS[horizon])
+    valid_until = session_close_after(ctx, D.ENTRY_VALID_BARS[horizon])
 
     if strategy is EntryStrategy.market:
         p = rounding.nearest(price, tick)
@@ -378,7 +378,11 @@ def compute_trade_plan(
     *,
     now: datetime | None = None,
 ) -> TradePlan:
-    """Compute a full trade plan. Raises ``PlanInputError`` when the inputs cannot produce one."""
+    """Compute a full trade plan. Raises ``PlanInputError`` when the inputs cannot produce one.
+
+    ``now`` stamps the plan and enables the ``stale_data`` warning (completed sessions missing
+    after ``ctx.as_of``); without it the plan is stamped with the current time and not checked.
+    """
     params = params or PlanParams()
     _validate(ctx, params)
     warnings: list[str] = []
@@ -404,9 +408,13 @@ def compute_trade_plan(
         warnings.append("negative_expected_value")
 
     if ctx.next_earnings is not None:
-        window_end = add_trading_days(ctx.as_of, time_stop_days).date()
-        if ctx.as_of.date() <= ctx.next_earnings <= window_end:
+        window_end = ctx.calendar.add_sessions(data_session(ctx), time_stop_days)
+        if data_session(ctx) <= ctx.next_earnings <= window_end:
             warnings.append("earnings_within_horizon")
+
+    # Freshness needs a real clock, so it is only checked when the caller says what time it is.
+    if now is not None and ctx.calendar.sessions_missing(data_session(ctx), now) > 0:
+        warnings.append("stale_data")
 
     sizing = _sizing(ctx, params, entry_price, risk, warnings)
     stop_txt = _fmt(stop.price, ctx.tick_size)

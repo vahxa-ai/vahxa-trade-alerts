@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
 
+from advisor.calendars import NYSE, TradingCalendar
+
 
 class Direction(StrEnum):
     long = "long"
@@ -78,6 +80,9 @@ class MarketContext:
     win_probability: float | None = None  # calibrated p, if the caller has one
     confidence: float | None = None  # consolidated confidence C; mapped to p when no p is given
     calibrated: bool = False
+    # Sessions for entry expiry, time stops and data freshness. The session of the data is the UTC
+    # date of ``as_of`` (right for US markets whatever time of day providers stamp daily bars with).
+    calendar: TradingCalendar = NYSE
 
 
 @dataclass(frozen=True)

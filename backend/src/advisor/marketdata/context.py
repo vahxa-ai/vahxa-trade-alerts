@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from advisor.calendars import calendar_for
 from advisor.common.problems import ProblemError
 from advisor.indicators.context import market_context
 from advisor.marketdata.repository import BarRepository
@@ -22,8 +23,9 @@ async def load_market_context(
 ) -> MarketContext:
     """Instrument tick size + the latest daily bars (as traded, not dividend-adjusted) → context.
 
-    Raises a 404 problem for an unknown instrument and ``InsufficientHistory`` when there are too
-    few bars (the API maps that to 422).
+    The calendar comes from the instrument's exchange and asset class. Raises a 404 problem for an
+    unknown instrument and ``InsufficientHistory`` when there are too few bars (the API maps that
+    to 422).
     """
     repo = BarRepository(conn)
     inst = await repo.get_instrument(symbol)
@@ -31,5 +33,10 @@ async def load_market_context(
         raise ProblemError(404, f"Unknown instrument {symbol}")
     stored = await repo.get_bars(symbol, "1d", limit=CONTEXT_BARS, latest=True, adjusted=False)
     return market_context(
-        symbol, stored.bars, last_price=last_price, tick_size=inst.tick_size, **context_kwargs
+        symbol,
+        stored.bars,
+        last_price=last_price,
+        tick_size=inst.tick_size,
+        calendar=calendar_for(inst.exchange, inst.asset_class),
+        **context_kwargs,
     )

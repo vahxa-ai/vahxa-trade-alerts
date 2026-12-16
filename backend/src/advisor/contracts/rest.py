@@ -402,7 +402,10 @@ class Bar(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    t: AwareDatetime = Field(..., description="Bar open time (UTC)")
+    t: AwareDatetime = Field(
+        ...,
+        description="Bar open time (UTC). For 1d and longer bars the session is the UTC date of t.",
+    )
     o: float
     h: float
     l: float
