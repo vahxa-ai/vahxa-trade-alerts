@@ -166,6 +166,8 @@ Default settings:
 | | `portfolio_correlation` | symbol, holdings → correlation, concentration |
 | `tradeplan-mcp` | `compute_trade_plan` | symbol, direction, params, levels → `TradePlan` (the same code as `POST /v1/trade-plans/compute`) |
 
+`find_support_resistance` and `swing_points` share one algorithm (`advisor/indicators/levels.py`): pivots with a strength of 3 bars per side, swing prices clustered within 0.5·ATR (a cluster is never wider than that), strength = recency-weighted touch count (half-life 60 bars) normalized to 0–1. Levels are returned **strongest first**. The trend label is up/down when close, EMA20, EMA50 and EMA200 are stacked and ADX ≥ 20, and range when ADX < 20. "Consolidating" means the last 10 bars span at most 2·ATR with a level within 1·ATR of the price.
+
 All tools are annotated `readOnlyHint: true`. Use streamable HTTP transport with OAuth or mTLS between the orchestrator and the servers.
 
 ### Agent output contract
@@ -382,7 +384,7 @@ Decided for v1 (see `IMPLEMENTATION_PLAN.md` §2.1):
 | Workflow | Temporal |
 | Agents | Any tool-calling LLM with an MCP client (e.g. Claude Agent SDK, LangChain MCP adapters) |
 | MCP servers | Python `mcp` SDK (FastMCP), streamable HTTP |
-| Indicators | `pandas-ta` / TA-Lib; vectorized and cached in `indicator_value` |
+| Indicators | Own numpy implementation (`backend/src/advisor/indicators/`), cross-checked against TA-Lib in tests; cached in `indicator_value`. SMA, EMA, RSI, ATR and OBV match TA-Lib exactly; ADX uses Wilder's original seeding and MACD seeds each EMA separately, so both differ from TA-Lib during warm-up only. |
 | Sentiment | FinBERT for bulk scoring plus an LLM for materiality and event extraction |
 | Storage | PostgreSQL 16 + TimescaleDB + pgvector; S3 for bronze |
 | Cache | Redis (quotes, rate-limit buckets) |

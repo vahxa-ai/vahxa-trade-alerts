@@ -282,15 +282,16 @@ Critical path: ingestion → read APIs/indicators → MCP tools → agents/orche
 | `GET /v1/health` with dependency checks | Done, tested | `backend/src/advisor/api/` |
 | REST contract models generated from `openapi.yaml`, drift check | Done | `scripts/gen_contracts.py`, `backend/src/advisor/contracts/rest.py` |
 | Spec validation and cross-checks | Done | `scripts/validate_specs.py` |
-| Alembic migrations (0001 = `schema.sql`) | Written; **not yet applied to a real database** | `backend/migrations/` |
+| Alembic migrations (0001 = `schema.sql`) | Done: applied to a fresh TimescaleDB in CI, hypertables verified | `backend/migrations/` |
 | Local stack (Postgres/Timescale, Kafka, Schema Registry, Redis, MinIO, Temporal, Keycloak, Vault, Jaeger, API) | Written; **not yet run** | `infra/docker-compose.yml` |
-| CI (lint, specs, contract drift, tests, AsyncAPI, migrations on TimescaleDB) | Written; **needs a git remote to run** | `.github/workflows/ci.yml` |
+| Git repository and remote | Done | https://github.com/vahxa-ai/vahxa-trade-alerts |
+| CI (lint, specs, contract drift, tests, AsyncAPI, migrations on TimescaleDB) | Done: green on `main` | `.github/workflows/ci.yml` |
 | Kafka producer/consumer wrappers | To do (needs a running broker) | |
 | Idempotency-Key middleware | To do (needs the database) | |
 | OpenTelemetry setup and export | To do | |
 | Event models from `asyncapi.yaml` (Python and TypeScript) | To do | |
 
-Exit criteria still to show: `docker compose up` gives a healthy stack, and CI runs green on a PR.
+Exit criteria still to show: `docker compose up` gives a healthy stack (needs a machine with Docker).
 
 ### Phase 2 (pulled forward): trade-plan engine
 
@@ -305,5 +306,18 @@ The engine needs no infrastructure, so it was built ahead of Phases 1–2.
 | Mapping to and from the REST contract | Done | `contract.py` |
 | Tests: §5.5 golden example, one test per rule, property tests (invariants, long/short mirror) | Done (50 tests) | `backend/tests/tradeplan/` |
 | Spec updated with every rule the engine had to pin down | Done | `ARCHITECTURE.md` §5, `openapi.yaml` `TradePlanParams`, `UI_SPEC.md` mockups |
-| `POST /v1/trade-plans/compute` | To do: needs ATR, EMA20, levels and swing points computed from stored bars (indicator library, Phase 2) | |
+| `POST /v1/trade-plans/compute` | To do: the indicator library now builds the engine's inputs from bars; what remains is reading stored bars (needs the database layer) | |
 | Exchange holiday calendar for entry expiry and time stops | To do: weekends are skipped, holidays are not yet | |
+
+### Phase 2 (pulled forward): indicator library
+
+| Item | Status | Where |
+|---|---|---|
+| SMA, EMA, RSI, ATR, true range, OBV (exact match with TA-Lib) | Done | `backend/src/advisor/indicators/core.py` |
+| ADX/+DI/−DI and MACD (match TA-Lib after warm-up) | Done | same |
+| Daily-return volatility (σ for volatility stops), ADV via SMA of volume | Done | same |
+| Swing points and support/resistance levels (clustered, strongest first) | Done | `levels.py` |
+| Named series for `getIndicatorSeries` (`ema_20`, `macd`, `adx_14`, …) | Done | `registry.py` |
+| Market context for the engine: ATR, EMA20, levels, swings, trend, consolidation, σ, ADV | Done | `context.py` |
+| Tests: TA-Lib cross-checks over several random series, hand-computed cases, levels on constructed price paths, bars → context → plan end to end | Done (40 tests) | `backend/tests/indicators/` |
+| `indicator_value` cache writes, relative strength vs. benchmark, pattern detection | To do (with `technicals-mcp`, Phase 3) | |

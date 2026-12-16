@@ -17,6 +17,7 @@ dependencies = [
   "alembic>=1.13",
   "opentelemetry-api>=1.27",
   "opentelemetry-sdk>=1.27",
+  "numpy>=2.0",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +33,7 @@ dev = [
   "pyyaml>=6.0",
   "pglast>=7.0",
   "hypothesis>=6.100",
+  "TA-Lib>=0.6",  # test oracle only: indicators are cross-checked against it
 ]
 
 [project.scripts]
