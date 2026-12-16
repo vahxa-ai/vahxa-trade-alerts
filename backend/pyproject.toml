@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "advisor"
+version = "0.1.0"
+description = "Investment advisory platform: backend services"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic[email]>=2.8",
+  "pydantic-settings>=2.4",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "alembic>=1.13",
+  "opentelemetry-api>=1.27",
+  "opentelemetry-sdk>=1.27",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "httpx>=0.27",
+  "ruff>=0.6",
+  # Pinned: the generated contracts must not change when these tools update (CI drift check).
+  "datamodel-code-generator==0.112.0",
+  "black==26.12.0",
+  "isort==8.0.1",
+  "openapi-spec-validator>=0.7",
+  "pyyaml>=6.0",
+  "pglast>=7.0",
+]
+
+[project.scripts]
+advisor-api = "advisor.api.main:run"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/advisor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["src/advisor/contracts/rest.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101"]  # assert is fine
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106"]  # test secrets are not secrets

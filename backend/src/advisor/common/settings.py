@@ -1,0 +1,31 @@
+"""Service configuration, read from environment variables prefixed with ``ADVISOR_``."""
+
+from functools import lru_cache
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ADVISOR_", env_file=".env", extra="ignore")
+
+    environment: str = "dev"
+    service_name: str = "advisor-api"
+
+    # Postgres + TimescaleDB. SQLAlchemy URL, e.g. postgresql+psycopg://user:pass@host:5432/advisor
+    database_url: str | None = None
+
+    kafka_bootstrap_servers: str = "localhost:9092"
+    # CloudEvents `ce_type` prefix: <prefix>.<topic>.v<n>
+    cloudevents_type_prefix: str = "com.vahxa.advisor"
+
+    # Signs opaque pagination cursors so clients cannot forge them.
+    cursor_secret: SecretStr = Field(default=SecretStr("dev-only-change-me"))
+
+    # Seconds to wait for each dependency in /v1/health.
+    health_check_timeout: float = 2.0
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

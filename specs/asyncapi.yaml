@@ -1,0 +1,985 @@
+asyncapi: 3.0.0
+info:
+  title: Investment Advisory Platform – Event API
+  version: 1.0.0
+  description: |
+    Event-driven backbone of the investment advisory platform.
+
+    Payload field names match the REST resources in `openapi.yaml` (a resource's own id is
+    always `id`; references to other resources are `<resource>Id`).
+
+    **Pipeline**
+
+    1. `ingestion.job.requested` → provider connectors fetch data → `marketdata.bars.raw`,
+       `fundamentals.raw`, `news.raw` → normalizers → `*.normalized` → DB writers.
+    2. `analysis.run.requested` → Orchestrator → `agent.task.dispatched.{agentType}` →
+       agents call MCP tools → `agent.result.completed`.
+    3. Orchestrator consolidates → `analysis.consolidated` → Trade-plan service →
+       `recommendation.created` + `tradeplan.generated`.
+    4. Monitor watches live quotes against open plans → `alert.triggered`.
+
+    Clients subscribe to a filtered view of these events over WebSocket (`/v1/stream`).
+
+    All Kafka messages carry CloudEvents 1.0 headers (`ce_id`, `ce_type`, `ce_source`,
+    `ce_time`, `ce_correlationid`). The Kafka key is the symbol (market data) or the
+    run/job id (workflow events) so ordering is preserved per entity.
+
+    The companion REST API is described in `openapi.yaml`.
+  license:
+    name: Proprietary
+defaultContentType: application/json
+
+servers:
+  kafka-prod:
+    host: kafka.internal.example.com:9093
+    protocol: kafka-secure
+    description: Internal Kafka cluster (SASL/SCRAM over TLS)
+    security:
+      - $ref: '#/components/securitySchemes/saslScram'
+    bindings:
+      kafka:
+        schemaRegistryUrl: https://schema-registry.internal.example.com
+        schemaRegistryVendor: confluent
+  ws-public:
+    host: stream.example.com
+    pathname: /v1/stream
+    protocol: wss
+    description: |
+      Client-facing WebSocket gateway. The client sends the access token as a subprotocol:
+      `Sec-WebSocket-Protocol: advisor.v1, bearer.<JWT>`. Tokens in the query string are not accepted
+      (they end up in access logs). The gateway enforces roles per topic, as the REST API does.
+    security:
+      - $ref: '#/components/securitySchemes/jwt'
+
+channels:
+  # ------------------------------------------------------------ Ingestion
+  ingestionJobRequested:
+    address: ingestion.job.requested
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: A new ingestion job (from REST, scheduler or orchestrator).
+    messages:
+      ingestionJobRequested: { $ref: '#/components/messages/IngestionJobRequested' }
+  ingestionTask:
+    address: ingestion.task.{provider}
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: Fan-out unit of work (one provider × symbol batch × data type). Partitioned per provider so rate limits can be enforced per consumer group.
+    parameters:
+      provider: { $ref: '#/components/parameters/provider' }
+    messages:
+      ingestionTask: { $ref: '#/components/messages/IngestionTask' }
+  ingestionJobStatus:
+    address: ingestion.job.status
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    messages:
+      ingestionJobStatus: { $ref: '#/components/messages/IngestionJobStatus' }
+  ingestionDlq:
+    address: ingestion.dlq
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: Failed tasks after retries are exhausted.
+    messages:
+      ingestionFailed: { $ref: '#/components/messages/IngestionFailed' }
+
+  # ------------------------------------------------------------ Raw & normalized data
+  barsRaw:
+    address: marketdata.bars.raw
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: Provider-native bar payloads, as received.
+    messages:
+      rawPayload: { $ref: '#/components/messages/RawProviderPayload' }
+  barsNormalized:
+    address: marketdata.bars.normalized
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: Canonical OHLCV bars; consumed by the Timescale writer and the indicator cache.
+    messages:
+      barsNormalized: { $ref: '#/components/messages/BarsNormalized' }
+  quotesLive:
+    address: marketdata.quotes.live
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    description: Real-time / delayed quote ticks.
+    messages:
+      quote: { $ref: '#/components/messages/QuoteTick' }
+  fundamentalsRaw:
+    address: fundamentals.raw
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    messages:
+      rawPayload: { $ref: '#/components/messages/RawProviderPayload' }
+  fundamentalsUpdated:
+    address: fundamentals.updated
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: Emitted after statements / metrics are upserted.
+    messages:
+      fundamentalsUpdated: { $ref: '#/components/messages/FundamentalsUpdated' }
+  newsRaw:
+    address: news.raw
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    messages:
+      rawPayload: { $ref: '#/components/messages/RawProviderPayload' }
+  newsEnriched:
+    address: news.enriched
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    description: De-duplicated, symbol-tagged articles with sentiment scores.
+    messages:
+      newsEnriched: { $ref: '#/components/messages/NewsEnriched' }
+
+  # ------------------------------------------------------------ Orchestration
+  analysisRunRequested:
+    address: analysis.run.requested
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    messages:
+      analysisRunRequested: { $ref: '#/components/messages/AnalysisRunRequested' }
+  analysisRunStatus:
+    address: analysis.run.status
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    messages:
+      analysisRunStatus: { $ref: '#/components/messages/AnalysisRunStatus' }
+  agentTaskDispatched:
+    address: agent.task.dispatched.{agentType}
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: One topic per agent type so each agent pool scales independently.
+    parameters:
+      agentType: { $ref: '#/components/parameters/agentType' }
+    messages:
+      agentTask: { $ref: '#/components/messages/AgentTask' }
+  agentToolCall:
+    address: agent.toolcall.log
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    description: Audit log of every MCP tool invocation (append-only, long retention).
+    messages:
+      toolCall: { $ref: '#/components/messages/ToolCallLogged' }
+  agentResultCompleted:
+    address: agent.result.completed
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    messages:
+      agentResult: { $ref: '#/components/messages/AgentResultCompleted' }
+  analysisConsolidated:
+    address: analysis.consolidated
+    servers: [{ $ref: '#/servers/kafka-prod' }]
+    messages:
+      consolidated: { $ref: '#/components/messages/AnalysisConsolidated' }
+
+  # ------------------------------------------------------------ Recommendations
+  recommendationCreated:
+    address: recommendation.created
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    messages:
+      recommendationCreated: { $ref: '#/components/messages/RecommendationCreated' }
+  tradePlanGenerated:
+    address: tradeplan.generated
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    messages:
+      tradePlanGenerated: { $ref: '#/components/messages/TradePlanGenerated' }
+  recommendationStatusChanged:
+    address: recommendation.status.changed
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    messages:
+      statusChanged: { $ref: '#/components/messages/RecommendationStatusChanged' }
+  alertTriggered:
+    address: alert.triggered
+    servers:
+      - $ref: '#/servers/kafka-prod'
+      - $ref: '#/servers/ws-public'
+    description: Price crossed entry trigger, stop, target or trailing stop of an open plan.
+    messages:
+      alert: { $ref: '#/components/messages/AlertTriggered' }
+
+  # ------------------------------------------------------------ Client WebSocket control
+  wsControl:
+    address: control
+    servers: [{ $ref: '#/servers/ws-public' }]
+    description: Client → server subscription management on the WebSocket connection.
+    messages:
+      subscribe: { $ref: '#/components/messages/WsSubscribe' }
+      unsubscribe: { $ref: '#/components/messages/WsUnsubscribe' }
+      ack: { $ref: '#/components/messages/WsAck' }
+
+operations:
+  # ---- ingestion service
+  publishIngestionJob:
+    action: send
+    channel: { $ref: '#/channels/ingestionJobRequested' }
+    summary: API / scheduler / orchestrator requests ingestion
+  consumeIngestionJob:
+    action: receive
+    channel: { $ref: '#/channels/ingestionJobRequested' }
+    summary: Ingestion planner splits the job into provider tasks
+  publishIngestionTask:
+    action: send
+    channel: { $ref: '#/channels/ingestionTask' }
+  consumeIngestionTask:
+    action: receive
+    channel: { $ref: '#/channels/ingestionTask' }
+    summary: Provider connector workers (rate-limited, retry with backoff)
+  publishIngestionStatus:
+    action: send
+    channel: { $ref: '#/channels/ingestionJobStatus' }
+  publishIngestionFailure:
+    action: send
+    channel: { $ref: '#/channels/ingestionDlq' }
+  publishRawBars:
+    action: send
+    channel: { $ref: '#/channels/barsRaw' }
+  publishRawFundamentals:
+    action: send
+    channel: { $ref: '#/channels/fundamentalsRaw' }
+  publishRawNews:
+    action: send
+    channel: { $ref: '#/channels/newsRaw' }
+
+  # ---- normalizers / enrichers
+  consumeRawBars:
+    action: receive
+    channel: { $ref: '#/channels/barsRaw' }
+    summary: Bar normalizer (symbol mapping, tz → UTC, adjustment, validation)
+  publishNormalizedBars:
+    action: send
+    channel: { $ref: '#/channels/barsNormalized' }
+  publishQuotes:
+    action: send
+    channel: { $ref: '#/channels/quotesLive' }
+  consumeRawFundamentals:
+    action: receive
+    channel: { $ref: '#/channels/fundamentalsRaw' }
+  publishFundamentalsUpdated:
+    action: send
+    channel: { $ref: '#/channels/fundamentalsUpdated' }
+  consumeRawNews:
+    action: receive
+    channel: { $ref: '#/channels/newsRaw' }
+    summary: News enricher (dedupe, entity linking, sentiment model)
+  publishNewsEnriched:
+    action: send
+    channel: { $ref: '#/channels/newsEnriched' }
+
+  # ---- orchestrator
+  publishAnalysisRequested:
+    action: send
+    channel: { $ref: '#/channels/analysisRunRequested' }
+  consumeAnalysisRequested:
+    action: receive
+    channel: { $ref: '#/channels/analysisRunRequested' }
+    summary: Orchestrator starts the workflow
+  dispatchAgentTask:
+    action: send
+    channel: { $ref: '#/channels/agentTaskDispatched' }
+    summary: Orchestrator fans out to agents
+  consumeAgentTask:
+    action: receive
+    channel: { $ref: '#/channels/agentTaskDispatched' }
+    summary: Agent workers pick up tasks and call MCP tools
+  logToolCall:
+    action: send
+    channel: { $ref: '#/channels/agentToolCall' }
+  publishAgentResult:
+    action: send
+    channel: { $ref: '#/channels/agentResultCompleted' }
+  consumeAgentResult:
+    action: receive
+    channel: { $ref: '#/channels/agentResultCompleted' }
+    summary: Orchestrator gathers results (barrier with timeout / quorum)
+  publishConsolidated:
+    action: send
+    channel: { $ref: '#/channels/analysisConsolidated' }
+  publishRunStatus:
+    action: send
+    channel: { $ref: '#/channels/analysisRunStatus' }
+
+  # ---- trade plan / recommendation service
+  consumeConsolidated:
+    action: receive
+    channel: { $ref: '#/channels/analysisConsolidated' }
+    summary: Trade-plan service computes entry / stop / targets / size
+  publishRecommendation:
+    action: send
+    channel: { $ref: '#/channels/recommendationCreated' }
+  publishTradePlan:
+    action: send
+    channel: { $ref: '#/channels/tradePlanGenerated' }
+  publishRecommendationStatus:
+    action: send
+    channel: { $ref: '#/channels/recommendationStatusChanged' }
+
+  # ---- monitor
+  consumeQuotesForMonitor:
+    action: receive
+    channel: { $ref: '#/channels/quotesLive' }
+    summary: Position monitor evaluates open plans against live prices
+  publishAlert:
+    action: send
+    channel: { $ref: '#/channels/alertTriggered' }
+
+  # ---- websocket client
+  clientSubscribe:
+    action: receive
+    channel: { $ref: '#/channels/wsControl' }
+    summary: Gateway receives subscribe/unsubscribe from clients
+    messages:
+      - $ref: '#/channels/wsControl/messages/subscribe'
+      - $ref: '#/channels/wsControl/messages/unsubscribe'
+    reply:
+      channel: { $ref: '#/channels/wsControl' }
+      messages:
+        - $ref: '#/channels/wsControl/messages/ack'
+
+components:
+  securitySchemes:
+    saslScram:
+      type: scramSha512
+    jwt:
+      type: httpApiKey
+      name: Sec-WebSocket-Protocol
+      in: header
+      description: 'Access token sent as the subprotocol "bearer.<JWT>" next to "advisor.v1"'
+
+  parameters:
+    provider:
+      description: Data provider identifier
+      enum: [yahoo_finance, polygon, alpha_vantage, finnhub, financial_modeling_prep, tiingo, twelve_data, iex_cloud, newsapi, benzinga, sec_edgar, fred, custom_rest]
+    agentType:
+      description: Agent type
+      enum: [technical, fundamental, sentiment, risk, macro]
+
+  messageTraits:
+    cloudEvent:
+      headers:
+        type: object
+        required: [ce_id, ce_type, ce_source, ce_time, ce_specversion]
+        properties:
+          ce_id: { type: string, format: uuid }
+          ce_type: { type: string, examples: [com.example.analysis.run.requested.v1] }
+          ce_source: { type: string, examples: [/services/orchestrator] }
+          ce_time: { type: string, format: date-time }
+          ce_specversion: { type: string, const: '1.0' }
+          ce_correlationid:
+            type: string
+            description: Run id or job id that ties a workflow together
+          traceparent:
+            type: string
+            description: W3C trace context
+      correlationId:
+        location: $message.header#/ce_correlationid
+
+  messages:
+    # ---------------- ingestion
+    IngestionJobRequested:
+      name: IngestionJobRequested
+      title: Ingestion job requested
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: jobId }
+      payload: { $ref: '#/components/schemas/IngestionJobRequested' }
+    IngestionTask:
+      name: IngestionTask
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: 'provider:dataType:symbolBatchHash' }
+      payload: { $ref: '#/components/schemas/IngestionTask' }
+    IngestionJobStatus:
+      name: IngestionJobStatus
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/IngestionJobStatus' }
+    IngestionFailed:
+      name: IngestionFailed
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/IngestionFailed' }
+
+    # ---------------- data
+    RawProviderPayload:
+      name: RawProviderPayload
+      title: Provider-native payload (bronze layer)
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: symbol }
+      payload: { $ref: '#/components/schemas/RawProviderPayload' }
+    BarsNormalized:
+      name: BarsNormalized
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: symbol }
+      payload: { $ref: '#/components/schemas/BarsNormalized' }
+    QuoteTick:
+      name: QuoteTick
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: symbol }
+      payload: { $ref: '#/components/schemas/QuoteTick' }
+    FundamentalsUpdated:
+      name: FundamentalsUpdated
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/FundamentalsUpdated' }
+    NewsEnriched:
+      name: NewsEnriched
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/NewsEnriched' }
+
+    # ---------------- orchestration
+    AnalysisRunRequested:
+      name: AnalysisRunRequested
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: runId }
+      payload: { $ref: '#/components/schemas/AnalysisRunRequested' }
+    AnalysisRunStatus:
+      name: AnalysisRunStatus
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/AnalysisRunStatus' }
+    AgentTask:
+      name: AgentTask
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: 'runId:symbol' }
+      payload: { $ref: '#/components/schemas/AgentTask' }
+    ToolCallLogged:
+      name: ToolCallLogged
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/ToolCallLogged' }
+    AgentResultCompleted:
+      name: AgentResultCompleted
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      bindings:
+        kafka:
+          key: { type: string, description: runId }
+      payload: { $ref: '#/components/schemas/AgentResult' }
+    AnalysisConsolidated:
+      name: AnalysisConsolidated
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/AnalysisConsolidated' }
+
+    # ---------------- recommendations
+    RecommendationCreated:
+      name: RecommendationCreated
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/Recommendation' }
+    TradePlanGenerated:
+      name: TradePlanGenerated
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/TradePlan' }
+    RecommendationStatusChanged:
+      name: RecommendationStatusChanged
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload:
+        type: object
+        required: [recommendationId, from, to, at]
+        properties:
+          recommendationId: { type: string, format: uuid }
+          symbol: { type: string }
+          from: { $ref: '#/components/schemas/RecommendationStatus' }
+          to: { $ref: '#/components/schemas/RecommendationStatus' }
+          reason: { type: string }
+          at: { type: string, format: date-time }
+    AlertTriggered:
+      name: AlertTriggered
+      traits: [{ $ref: '#/components/messageTraits/cloudEvent' }]
+      payload: { $ref: '#/components/schemas/AlertTriggered' }
+
+    # ---------------- websocket control
+    WsSubscribe:
+      name: WsSubscribe
+      payload:
+        type: object
+        required: [op, topics]
+        properties:
+          op: { type: string, const: subscribe }
+          requestId: { type: string }
+          topics:
+            type: array
+            items:
+              type: string
+              enum: [ingestion.job.status, marketdata.quotes.live, news.enriched, analysis.run.status, agent.result.completed, recommendation.created, tradeplan.generated, recommendation.status.changed, alert.triggered]
+          filter:
+            type: object
+            properties:
+              symbols: { type: array, items: { type: string } }
+              runIds: { type: array, items: { type: string, format: uuid } }
+              watchlistId: { type: string, format: uuid }
+    WsUnsubscribe:
+      name: WsUnsubscribe
+      payload:
+        type: object
+        required: [op, topics]
+        properties:
+          op: { type: string, const: unsubscribe }
+          requestId: { type: string }
+          topics: { type: array, items: { type: string } }
+    WsAck:
+      name: WsAck
+      payload:
+        type: object
+        properties:
+          op: { type: string, enum: [ack, error] }
+          requestId: { type: string }
+          message: { type: string }
+
+  schemas:
+    # ---------------- shared enums
+    JobStatus:
+      type: string
+      enum: [queued, running, succeeded, partially_succeeded, failed, cancelled]
+    AgentType:
+      type: string
+      enum: [technical, fundamental, sentiment, risk, macro]
+    Signal:
+      type: string
+      enum: [strong_sell, sell, neutral, buy, strong_buy]
+    Horizon:
+      type: string
+      enum: [intraday, swing, position, long_term]
+    Direction:
+      type: string
+      enum: [long, short]
+    RecommendationStatus:
+      type: string
+      enum: [proposed, accepted, rejected, active, target_hit, stopped_out, expired, closed]
+    DataType:
+      type: string
+      enum: [ohlcv, quotes, fundamentals, estimates, corporate_actions, news, filings, macro]
+
+    # ---------------- ingestion
+    IngestionJobRequested:
+      type: object
+      required: [jobId, dataTypes, requestedBy]
+      properties:
+        jobId: { type: string, format: uuid }
+        symbols: { type: array, items: { type: string } }
+        dataTypes: { type: array, items: { $ref: '#/components/schemas/DataType' } }
+        interval: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        sources: { type: array, items: { type: string } }
+        mode: { type: string, enum: [incremental, backfill, full_refresh] }
+        conflictPolicy: { type: string, enum: [prefer_priority, prefer_latest, keep_all] }
+        requestedBy:
+          type: string
+          enum: [api, scheduler, orchestrator, webhook]
+        parentRunId:
+          type: [string, 'null']
+          format: uuid
+          description: Set when the orchestrator requested a freshness refresh
+    IngestionTask:
+      type: object
+      required: [taskId, jobId, provider, dataType, symbols]
+      properties:
+        taskId: { type: string, format: uuid }
+        jobId: { type: string, format: uuid }
+        provider: { type: string }
+        sourceId: { type: string, format: uuid }
+        dataType: { $ref: '#/components/schemas/DataType' }
+        symbols: { type: array, maxItems: 100, items: { type: string } }
+        interval: { type: string }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        attempt: { type: integer, minimum: 1 }
+        fallbackProviders:
+          type: array
+          description: Next providers in the priority chain if this one fails
+          items: { type: string }
+    IngestionJobStatus:
+      type: object
+      required: [jobId, status]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        percent: { type: number }
+        rowsInserted: { type: integer }
+        rowsUpdated: { type: integer }
+        errors: { type: integer }
+        message: { type: string }
+    IngestionFailed:
+      type: object
+      properties:
+        taskId: { type: string, format: uuid }
+        jobId: { type: string, format: uuid }
+        provider: { type: string }
+        symbols: { type: array, items: { type: string } }
+        errorCode: { type: string }
+        errorMessage: { type: string }
+        attempts: { type: integer }
+        originalTask: { $ref: '#/components/schemas/IngestionTask' }
+
+    # ---------------- data
+    RawProviderPayload:
+      type: object
+      required: [provider, dataType, fetchedAt, body]
+      properties:
+        taskId: { type: string, format: uuid }
+        provider: { type: string }
+        dataType: { $ref: '#/components/schemas/DataType' }
+        symbol: { type: string }
+        requestUrl: { type: string, description: Redacted of credentials }
+        fetchedAt: { type: string, format: date-time }
+        objectStoreUri:
+          type: string
+          description: Large bodies are written to object storage and referenced here
+        body:
+          description: Provider-native JSON (or null if objectStoreUri is used)
+    Bar:
+      type: object
+      required: [t, o, h, l, c, v]
+      properties:
+        t: { type: string, format: date-time }
+        o: { type: number }
+        h: { type: number }
+        l: { type: number }
+        c: { type: number }
+        v: { type: number }
+        vwap: { type: number }
+    BarsNormalized:
+      type: object
+      required: [symbol, interval, source, bars]
+      properties:
+        symbol: { type: string }
+        interval: { type: string }
+        adjusted: { type: boolean }
+        source: { type: string }
+        bars: { type: array, items: { $ref: '#/components/schemas/Bar' } }
+        qualityFlags:
+          type: array
+          items: { type: string, enum: [gap_detected, outlier_clipped, stale, cross_source_mismatch] }
+    QuoteTick:
+      type: object
+      required: [symbol, last, asOf]
+      properties:
+        symbol: { type: string }
+        last: { type: number }
+        bid: { type: number }
+        ask: { type: number }
+        volume: { type: number }
+        delayed: { type: boolean }
+        source: { type: string }
+        asOf: { type: string, format: date-time }
+    FundamentalsUpdated:
+      type: object
+      properties:
+        symbol: { type: string }
+        statements:
+          type: array
+          items: { type: string, enum: [income, balance_sheet, cash_flow, metrics, estimates] }
+        latestPeriodEnd: { type: string, format: date }
+        isNewReport:
+          type: boolean
+          description: True when a new quarterly/annual report arrived (may trigger re-analysis)
+        source: { type: string }
+    NewsEnriched:
+      type: object
+      required: [articleId, headline, publishedAt, symbols, sentiment]
+      properties:
+        articleId: { type: string, format: uuid }
+        headline: { type: string }
+        url: { type: string, format: uri }
+        publisher: { type: string }
+        source: { type: string }
+        publishedAt: { type: string, format: date-time }
+        symbols: { type: array, items: { type: string } }
+        topics: { type: array, items: { type: string } }
+        sentiment:
+          type: object
+          properties:
+            score: { type: number, minimum: -1, maximum: 1 }
+            label: { type: string }
+            confidence: { type: number }
+            model: { type: string }
+        relevance: { type: number }
+        materiality:
+          type: string
+          enum: [low, medium, high]
+          description: High-materiality news can trigger an ad-hoc analysis run
+
+    # ---------------- orchestration
+    RiskProfile:
+      type: object
+      properties:
+        accountEquity: { type: number }
+        riskPerTradePct: { type: number }
+        maxPositionPct: { type: number }
+        riskTolerance: { type: string, enum: [conservative, moderate, aggressive] }
+        allowShort: { type: boolean }
+    AnalysisRunRequested:
+      type: object
+      required: [runId, symbols]
+      properties:
+        runId: { type: string, format: uuid }
+        symbols: { type: array, items: { type: string } }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        agents: { type: array, items: { $ref: '#/components/schemas/AgentType' } }
+        agentWeights:
+          type: object
+          additionalProperties: { type: number }
+        refreshData: { type: boolean }
+        riskProfile: { $ref: '#/components/schemas/RiskProfile' }
+        tradePlanParams: { type: object, additionalProperties: true }
+        trigger:
+          type: string
+          enum: [api, schedule, watchlist, news_event, earnings_event]
+        requestedBy: { type: string, description: User or service principal }
+    AnalysisRunStatus:
+      type: object
+      required: [runId, status, stage]
+      properties:
+        runId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        stage:
+          type: string
+          enum: [data_check, ingesting, dispatching, agents_running, consolidating, planning, done]
+        agentsCompleted: { type: array, items: { $ref: '#/components/schemas/AgentType' } }
+        agentsPending: { type: array, items: { $ref: '#/components/schemas/AgentType' } }
+        message: { type: string }
+    AgentTask:
+      type: object
+      required: [taskId, runId, agentType, symbol, deadline]
+      properties:
+        taskId: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        agentType: { $ref: '#/components/schemas/AgentType' }
+        symbol: { type: string }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        context:
+          type: object
+          description: Shared context assembled by the orchestrator (instrument profile, data freshness, upcoming events)
+          properties:
+            instrument: { type: object, additionalProperties: true }
+            dataAsOf:
+              type: object
+              additionalProperties: { type: string, format: date-time }
+            upcomingEvents:
+              type: array
+              items:
+                type: object
+                properties:
+                  type: { type: string }
+                  date: { type: string, format: date }
+        allowedTools:
+          type: array
+          description: MCP tools this agent may call for this task (least privilege)
+          items:
+            type: object
+            properties:
+              server: { type: string }
+              tool: { type: string }
+        maxToolCalls: { type: integer }
+        deadline: { type: string, format: date-time }
+        model: { type: string }
+        promptVersion: { type: string }
+    ToolCallLogged:
+      type: object
+      properties:
+        runId: { type: string, format: uuid }
+        taskId: { type: string, format: uuid }
+        agentType: { $ref: '#/components/schemas/AgentType' }
+        server: { type: string }
+        tool: { type: string }
+        arguments: { type: object, additionalProperties: true }
+        resultDigest: { type: string }
+        isError: { type: boolean }
+        latencyMs: { type: integer }
+        at: { type: string, format: date-time }
+    PriceLevels:
+      type: object
+      properties:
+        support: { type: array, items: { type: number } }
+        resistance: { type: array, items: { type: number } }
+        swingHigh: { type: number }
+        swingLow: { type: number }
+        atr14: { type: number }
+        ema20: { type: number }
+        sma50: { type: number }
+        sma200: { type: number }
+    AgentResult:
+      type: object
+      required: [runId, taskId, agentType, symbol, status]
+      properties:
+        runId: { type: string, format: uuid }
+        taskId: { type: string, format: uuid }
+        agentType: { $ref: '#/components/schemas/AgentType' }
+        symbol: { type: string }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        signal: { $ref: '#/components/schemas/Signal' }
+        score: { type: number, minimum: -1, maximum: 1 }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        summary: { type: string }
+        keyFindings:
+          type: array
+          items:
+            type: object
+            properties:
+              factor: { type: string }
+              value: {}
+              impact: { type: string, enum: [bullish, bearish, neutral] }
+              weight: { type: number }
+        levels: { $ref: '#/components/schemas/PriceLevels' }
+        veto:
+          type: [string, 'null']
+          description: Risk agent only. Forces the consolidated action to hold (e.g. "earnings_within_horizon", "liquidity_too_low")
+        riskModifier:
+          type: [number, 'null']
+          minimum: 0.5
+          maximum: 1.0
+          description: Risk agent only. Multiplies the position size
+        dataAsOf: { type: string, format: date-time }
+        model: { type: string }
+        promptVersion: { type: string }
+        usage:
+          type: object
+          properties:
+            llmInputTokens: { type: integer }
+            llmOutputTokens: { type: integer }
+            toolCalls: { type: integer }
+            durationMs: { type: integer }
+        error: { type: string }
+    AnalysisConsolidated:
+      type: object
+      required: [runId, symbol, compositeScore, signal, confidence]
+      properties:
+        runId: { type: string, format: uuid }
+        symbol: { type: string }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        compositeScore: { type: number, minimum: -1, maximum: 1 }
+        signal: { $ref: '#/components/schemas/Signal' }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        agreement: { type: number, minimum: 0, maximum: 1 }
+        contributions:
+          type: array
+          items:
+            type: object
+            properties:
+              agentType: { $ref: '#/components/schemas/AgentType' }
+              weight: { type: number }
+              score: { type: number }
+              confidence: { type: number }
+        vetoes: { type: array, items: { type: string } }
+        levels: { $ref: '#/components/schemas/PriceLevels' }
+        rationale: { type: string }
+        missingAgents:
+          type: array
+          description: Agents that timed out or failed (quorum mode)
+          items: { $ref: '#/components/schemas/AgentType' }
+        riskModifier: { type: [number, 'null'] }
+        calibrated:
+          type: boolean
+          description: False while confidence uses the cold-start mapping
+
+    # ---------------- recommendations / trade plan
+    TradePlan:
+      type: object
+      required: [id, symbol, direction, entry, stopLoss, targets]
+      properties:
+        id: { type: string, format: uuid }
+        recommendationId: { type: string, format: uuid }
+        version: { type: integer }
+        symbol: { type: string }
+        direction: { $ref: '#/components/schemas/Direction' }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        referencePrice: { type: number }
+        entry:
+          type: object
+          properties:
+            type: { type: string, enum: [market, pullback, breakout, limit_at_support, scale_in] }
+            orderType: { type: string, enum: [market, limit, stop, stop_limit] }
+            price: { type: number }
+            zoneLow: { type: number }
+            zoneHigh: { type: number }
+            trigger: { type: string }
+            validUntil: { type: string, format: date-time }
+            scaleIn:
+              type: array
+              items:
+                type: object
+                properties:
+                  price: { type: number }
+                  fraction: { type: number }
+        stopLoss:
+          type: object
+          properties:
+            price: { type: number }
+            method: { type: string }
+            distancePct: { type: number }
+            atrMultiple: { type: number }
+            rationale: { type: string }
+        targets:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              price: { type: number }
+              rMultiple: { type: number }
+              exitFraction: { type: number }
+              basis: { type: string }
+        trailingStop:
+          type: object
+          properties:
+            method: { type: string }
+            activateAtR: { type: number }
+            atrMultiplier: { type: number }
+        riskReward:
+          type: object
+          properties:
+            riskPerShare: { type: number }
+            weightedRewardRisk: { type: number }
+            expectedValueR: { type: number }
+        positionSizing:
+          type: object
+          properties:
+            shares: { type: integer }
+            notional: { type: number }
+            riskAmount: { type: number }
+            pctOfEquity: { type: number }
+        actionable: { type: boolean }
+        warnings: { type: array, items: { type: string } }
+        computedAt: { type: string, format: date-time }
+    Recommendation:
+      type: object
+      required: [id, runId, symbol, action, confidence, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        symbol: { type: string }
+        action: { type: string, enum: [strong_buy, buy, hold, sell, strong_sell] }
+        direction: { $ref: '#/components/schemas/Direction' }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        confidence: { type: number }
+        compositeScore: { type: number }
+        thesis: { type: string }
+        risks: { type: array, items: { type: string } }
+        priceAtRecommendation: { type: number }
+        planId: { type: [string, 'null'], format: uuid }
+        validUntil: { type: string, format: date-time }
+        dataAsOf: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    AlertTriggered:
+      type: object
+      required: [id, recommendationId, symbol, kind, price, at]
+      properties:
+        id: { type: string, format: uuid }
+        recommendationId: { type: string, format: uuid }
+        planId: { type: string, format: uuid }
+        symbol: { type: string }
+        kind:
+          type: string
+          enum: [entry_triggered, entry_zone_reached, entry_expired, stop_hit, target_hit, trailing_stop_moved, trailing_stop_hit, time_stop, invalidated]
+        targetLabel: { type: string }
+        price: { type: number }
+        levelPrice: { type: number }
+        newStopPrice: { type: number }
+        at: { type: string, format: date-time }

@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: pip install -e "backend[dev]"
+      - name: Lint
+        run: ruff check backend scripts
+      - name: Validate specs
+        run: python scripts/validate_specs.py
+      - name: Generated contracts match openapi.yaml
+        run: python scripts/gen_contracts.py --check
+      - name: Tests
+        working-directory: backend
+        run: pytest
+
+  asyncapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npx -y @asyncapi/cli config analytics --disable
+      - run: npx -y @asyncapi/cli validate specs/asyncapi.yaml
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg16
+        env:
+          POSTGRES_USER: advisor
+          POSTGRES_PASSWORD: advisor-ci
+          POSTGRES_DB: advisor
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U advisor -d advisor"
+          --health-interval 5s --health-retries 20
+    env:
+      ADVISOR_DATABASE_URL: postgresql+psycopg://advisor:advisor-ci@localhost:5432/advisor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e backend
+      - name: Apply migrations to a fresh database
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Hypertables exist
+        run: |
+          python - <<'EOF'
+          import os, sqlalchemy as sa
+          url = os.environ["ADVISOR_DATABASE_URL"]
+          with sa.create_engine(url).connect() as c:
+              got = {r[0] for r in c.execute(sa.text("SELECT hypertable_name FROM timescaledb_information.hypertables"))}
+          want = {"price_bar", "quote", "indicator_value", "tool_call_log", "provider_usage"}
+          assert want <= got, want - got
+          print("hypertables:", sorted(got))
+          EOF

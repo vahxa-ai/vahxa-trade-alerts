@@ -1,0 +1,2595 @@
+openapi: 3.1.0
+info:
+  title: Investment Advisory Platform API
+  version: 1.0.0
+  summary: Data ingestion, multi-agent analysis, recommendations and trade plans.
+  description: |
+    REST API for an investment advisory platform.
+
+    **Domains**
+    - **Data Sources** – register and manage market-data, fundamentals and news providers
+      (Yahoo Finance, Polygon, Alpha Vantage, Finnhub, FMP, Tiingo, NewsAPI, SEC EDGAR, custom).
+    - **Ingestion** – on-demand and scheduled ingestion jobs that pull from providers and
+      persist normalized data in the database.
+    - **Market Data / Fundamentals / News** – read access to the stored, normalized data.
+    - **Analysis** – trigger a multi-agent analysis run (technical, fundamental, news-sentiment,
+      risk) orchestrated over MCP tools; inspect per-agent results and the consolidated verdict.
+    - **Recommendations & Trade Plans** – consolidated BUY/SELL/HOLD recommendations with
+      entry zone, stop loss, profit targets and position sizing.
+
+    Long-running operations (ingestion jobs, analysis runs) return `202 Accepted` and emit
+    progress events described in the companion AsyncAPI document (`asyncapi.yaml`).
+
+    **Disclaimer:** output is informational and does not by itself constitute regulated
+    investment advice.
+  contact:
+    name: Platform Team
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: https://api.example.com
+    description: Production
+  - url: https://staging-api.example.com
+    description: Staging
+  - url: http://localhost:8080
+    description: Local development
+security:
+  - bearerAuth: []
+tags:
+  - name: Health
+  - name: Data Sources
+  - name: Ingestion
+  - name: Instruments
+  - name: Market Data
+  - name: Fundamentals
+  - name: News
+  - name: Analysis
+  - name: Agents & Tools
+  - name: Recommendations
+  - name: Trade Plans
+  - name: Watchlists
+  - name: User
+  - name: Dashboard
+  - name: Alerts
+  - name: Performance
+
+paths:
+  # ---------------------------------------------------------------- Health
+  /v1/health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness / readiness check
+      security: []
+      responses:
+        '200':
+          description: Service health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  # ---------------------------------------------------------------- Data sources
+  /v1/data-sources:
+    get:
+      tags: [Data Sources]
+      operationId: listDataSources
+      summary: List configured data providers
+      parameters:
+        - name: category
+          in: query
+          schema: { $ref: '#/components/schemas/DataCategory' }
+        - name: enabled
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Data sources
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DataSource' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Data Sources]
+      operationId: createDataSource
+      summary: Register a data provider
+      description: Credentials are written to the secrets vault; only a reference is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataSourceCreate' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataSource' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/data-sources/{sourceId}:
+    parameters:
+      - $ref: '#/components/parameters/SourceId'
+    get:
+      tags: [Data Sources]
+      operationId: getDataSource
+      summary: Get a data provider
+      responses:
+        '200':
+          description: Data source
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataSource' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Data Sources]
+      operationId: updateDataSource
+      summary: Update provider settings (priority, rate limits, credentials, enabled)
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/DataSourceUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataSource' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Data Sources]
+      operationId: deleteDataSource
+      summary: Remove a data provider
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/data-sources/{sourceId}/test:
+    parameters:
+      - $ref: '#/components/parameters/SourceId'
+    post:
+      tags: [Data Sources]
+      operationId: testDataSource
+      summary: Test connectivity and credentials
+      responses:
+        '200':
+          description: Test result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectivityTestResult' }
+
+  /v1/data-sources/{sourceId}/usage:
+    parameters:
+      - $ref: '#/components/parameters/SourceId'
+    get:
+      tags: [Data Sources]
+      operationId: getDataSourceUsage
+      summary: API quota usage and error rates for a provider
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Usage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderUsage' }
+
+  # ---------------------------------------------------------------- Ingestion
+  /v1/ingestion/jobs:
+    get:
+      tags: [Ingestion]
+      operationId: listIngestionJobs
+      summary: List ingestion jobs
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobStatus' }
+        - name: dataType
+          in: query
+          schema: { $ref: '#/components/schemas/IngestionDataType' }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/IngestionJob' }
+    post:
+      tags: [Ingestion]
+      operationId: createIngestionJob
+      summary: Start an on-demand ingestion job
+      description: |
+        Pulls the requested data types for the given symbols from the chosen providers
+        (or the provider priority chain), normalizes, de-duplicates and upserts into the
+        database. Progress is published on `ingestion.job.status` (AsyncAPI).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestionJobCreate' }
+            examples:
+              dailyBackfill:
+                summary: 5-year daily OHLCV + fundamentals backfill
+                value:
+                  symbols: [AAPL, MSFT, NVDA]
+                  dataTypes: [ohlcv, fundamentals, corporate_actions]
+                  interval: 1d
+                  from: '2021-01-01'
+                  to: '2026-12-15'
+                  sources: [yahoo_finance, polygon]
+                  mode: backfill
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestionJob' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/ingestion/jobs/{jobId}:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [Ingestion]
+      operationId: getIngestionJob
+      summary: Get job status and stats
+      responses:
+        '200':
+          description: Job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestionJob' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/ingestion/jobs/{jobId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [Ingestion]
+      operationId: cancelIngestionJob
+      summary: Cancel a running job
+      responses:
+        '202':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestionJob' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/ingestion/jobs/{jobId}/errors:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [Ingestion]
+      operationId: listIngestionJobErrors
+      summary: Per-symbol / per-provider errors of a job
+      responses:
+        '200':
+          description: Errors
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/IngestionError' }
+
+  /v1/ingestion/schedules:
+    get:
+      tags: [Ingestion]
+      operationId: listIngestionSchedules
+      summary: List recurring ingestion schedules
+      responses:
+        '200':
+          description: Schedules
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/IngestionSchedule' }
+    post:
+      tags: [Ingestion]
+      operationId: createIngestionSchedule
+      summary: Create a recurring ingestion schedule (cron)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestionScheduleCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestionSchedule' }
+
+  /v1/ingestion/schedules/{scheduleId}:
+    parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Ingestion]
+      operationId: updateIngestionSchedule
+      summary: Update or pause a schedule
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/IngestionScheduleCreate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestionSchedule' }
+    delete:
+      tags: [Ingestion]
+      operationId: deleteIngestionSchedule
+      summary: Delete a schedule
+      responses:
+        '204': { description: Deleted }
+
+  /v1/ingestion/webhooks/{sourceId}:
+    parameters:
+      - $ref: '#/components/parameters/SourceId'
+    post:
+      tags: [Ingestion]
+      operationId: receiveProviderWebhook
+      summary: Inbound push from a provider (e.g. news or earnings webhook)
+      description: Payload is verified with the provider's HMAC signature, then forwarded to the raw topic.
+      security:
+        - webhookSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202': { description: Accepted for processing }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ---------------------------------------------------------------- Instruments
+  /v1/instruments:
+    get:
+      tags: [Instruments]
+      operationId: searchInstruments
+      summary: Search instruments by symbol, name, exchange or sector
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: assetClass
+          in: query
+          schema: { $ref: '#/components/schemas/AssetClass' }
+        - name: exchange
+          in: query
+          schema: { type: string, examples: [NASDAQ] }
+        - name: sector
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Instruments
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/Instrument' }
+
+  /v1/instruments/{symbol}:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Instruments]
+      operationId: getInstrument
+      summary: Instrument reference data
+      responses:
+        '200':
+          description: Instrument
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Instrument' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Market data
+  /v1/market-data/{symbol}/bars:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Market Data]
+      operationId: getBars
+      summary: Historical OHLCV bars
+      parameters:
+        - name: interval
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/BarInterval' }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: adjusted
+          in: query
+          description: Split/dividend adjusted prices
+          schema: { type: boolean, default: true }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Bars
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BarSeries' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/market-data/{symbol}/quote:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Market Data]
+      operationId: getQuote
+      summary: Latest quote (cached; real-time stream via AsyncAPI)
+      responses:
+        '200':
+          description: Quote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Quote' }
+
+  /v1/market-data/quotes:
+    get:
+      tags: [Market Data]
+      operationId: getQuotesBatch
+      summary: Latest quotes for many symbols
+      parameters:
+        - name: symbols
+          in: query
+          required: true
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 200
+            items: { type: string }
+      responses:
+        '200':
+          description: Quotes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Quote' }
+
+  /v1/market-data/{symbol}/corporate-actions:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Market Data]
+      operationId: getCorporateActions
+      summary: Splits, dividends and earnings dates
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Corporate actions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CorporateAction' }
+
+  # ---------------------------------------------------------------- Fundamentals
+  /v1/fundamentals/{symbol}/statements:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Fundamentals]
+      operationId: getFinancialStatements
+      summary: Income statement, balance sheet, cash flow
+      parameters:
+        - name: statement
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [income, balance_sheet, cash_flow]
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum: [annual, quarterly, ttm]
+            default: quarterly
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 40, default: 8 }
+      responses:
+        '200':
+          description: Statements
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  symbol: { type: string }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/FinancialStatement' }
+
+  /v1/fundamentals/{symbol}/metrics:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Fundamentals]
+      operationId: getKeyMetrics
+      summary: Valuation, profitability, growth and leverage ratios
+      responses:
+        '200':
+          description: Metrics
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeyMetrics' }
+
+  /v1/fundamentals/{symbol}/estimates:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Fundamentals]
+      operationId: getAnalystEstimates
+      summary: Consensus EPS / revenue estimates and price targets
+      responses:
+        '200':
+          description: Estimates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalystEstimates' }
+
+  /v1/fundamentals/{symbol}/filings:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Fundamentals]
+      operationId: listFilings
+      summary: Regulatory filings (10-K, 10-Q, 8-K ...)
+      parameters:
+        - name: formType
+          in: query
+          schema: { type: string, examples: ['10-K'] }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Filings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Filing' }
+
+  # ---------------------------------------------------------------- News
+  /v1/news:
+    get:
+      tags: [News]
+      operationId: searchNews
+      summary: Search stored news with sentiment scores
+      parameters:
+        - name: symbols
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { type: string }
+        - name: q
+          in: query
+          description: Full-text query
+          schema: { type: string }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - name: minRelevance
+          in: query
+          schema: { type: number, minimum: 0, maximum: 1 }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Articles
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/NewsArticle' }
+
+  /v1/news/{articleId}:
+    parameters:
+      - name: articleId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [News]
+      operationId: getNewsArticle
+      summary: Get one article
+      responses:
+        '200':
+          description: Article
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NewsArticle' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/news/{symbol}/sentiment:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [News]
+      operationId: getSentimentTimeseries
+      summary: Aggregated sentiment time series for a symbol
+      parameters:
+        - name: bucket
+          in: query
+          schema: { type: string, enum: [1h, 1d, 1w], default: 1d }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Sentiment series
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SentimentSeries' }
+
+  # ---------------------------------------------------------------- Analysis
+  /v1/analysis/runs:
+    get:
+      tags: [Analysis]
+      operationId: listAnalysisRuns
+      summary: List analysis runs
+      parameters:
+        - name: symbol
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobStatus' }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Runs
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/AnalysisRun' }
+    post:
+      tags: [Analysis]
+      operationId: createAnalysisRun
+      summary: Trigger multi-agent analysis
+      description: |
+        The orchestrator ensures data freshness (optionally triggering ingestion), fans out
+        tasks to the Technical, Fundamental, News-Sentiment and Risk agents (each calling
+        its MCP tools), consolidates the agent signals into a recommendation and, for
+        actionable signals, computes a trade plan (entry, stop loss, targets, size).
+        Progress is streamed on `analysis.run.status` and `agent.result.completed`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalysisRunCreate' }
+            examples:
+              swing:
+                summary: Swing-trade analysis of NVDA
+                value:
+                  symbols: [NVDA]
+                  horizon: swing
+                  agents: [technical, fundamental, sentiment, risk]
+                  refreshData: true
+                  riskProfile:
+                    accountEquity: 100000
+                    riskPerTradePct: 1.0
+                    maxPositionPct: 10
+                  callbackUrl: https://client.example.com/hooks/analysis
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisRun' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+      callbacks:
+        runCompleted:
+          '{$request.body#/callbackUrl}':
+            post:
+              summary: Called when the analysis run finishes
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: { $ref: '#/components/schemas/AnalysisRun' }
+              responses:
+                '200': { description: Acknowledged }
+
+  /v1/analysis/runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [Analysis]
+      operationId: getAnalysisRun
+      summary: Run status, per-agent results and consolidated output
+      responses:
+        '200':
+          description: Run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisRun' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/analysis/runs/{runId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    post:
+      tags: [Analysis]
+      operationId: cancelAnalysisRun
+      summary: Cancel a run
+      responses:
+        '202':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisRun' }
+
+  /v1/analysis/runs/{runId}/agents/{agentType}:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+      - name: agentType
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/AgentType' }
+    get:
+      tags: [Analysis]
+      operationId: getAgentResult
+      summary: Detailed result of one agent including MCP tool calls
+      responses:
+        '200':
+          description: Agent result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/analysis/runs/{runId}/trace:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [Analysis]
+      operationId: getRunTrace
+      summary: Full orchestration trace (steps, tool calls, latencies, token usage)
+      responses:
+        '200':
+          description: Trace
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId: { type: string, format: uuid }
+                  spans:
+                    type: array
+                    items: { $ref: '#/components/schemas/TraceSpan' }
+
+  # ---------------------------------------------------------------- Agents & tools
+  /v1/agents:
+    get:
+      tags: [Agents & Tools]
+      operationId: listAgents
+      summary: Registered agents, models, weights and bound MCP tools
+      responses:
+        '200':
+          description: Agents
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AgentDefinition' }
+
+  /v1/agents/{agentType}:
+    parameters:
+      - name: agentType
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/AgentType' }
+    patch:
+      tags: [Agents & Tools]
+      operationId: updateAgent
+      summary: Update agent config (model, prompt version, consolidation weight, tools)
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/AgentDefinitionUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentDefinition' }
+
+  /v1/mcp/servers:
+    get:
+      tags: [Agents & Tools]
+      operationId: listMcpServers
+      summary: Registered MCP servers and health
+      responses:
+        '200':
+          description: MCP servers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/McpServer' }
+    post:
+      tags: [Agents & Tools]
+      operationId: registerMcpServer
+      summary: Register an MCP server (tools are discovered via tools/list)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/McpServerCreate' }
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpServer' }
+
+  /v1/mcp/servers/{serverId}/tools:
+    parameters:
+      - name: serverId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Agents & Tools]
+      operationId: listMcpTools
+      summary: Tools exposed by an MCP server
+      responses:
+        '200':
+          description: Tools
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/McpTool' }
+
+  # ---------------------------------------------------------------- Recommendations
+  /v1/recommendations:
+    get:
+      tags: [Recommendations]
+      operationId: listRecommendations
+      summary: List recommendations
+      parameters:
+        - name: symbol
+          in: query
+          schema: { type: string }
+        - name: action
+          in: query
+          description: One or more actions, comma-separated
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/RecommendationAction' }
+        - name: status
+          in: query
+          description: One or more statuses, comma-separated
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/RecommendationStatus' }
+        - name: horizon
+          in: query
+          schema: { $ref: '#/components/schemas/Horizon' }
+        - name: sector
+          in: query
+          schema: { type: string }
+        - name: sort
+          in: query
+          description: Sort field, prefixed with "-" for descending
+          schema:
+            type: string
+            enum: [createdAt, -createdAt, confidence, -confidence, compositeScore, -compositeScore, symbol, -symbol]
+            default: -createdAt
+        - name: minConfidence
+          in: query
+          schema: { type: number, minimum: 0, maximum: 1 }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Recommendations
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/Recommendation' }
+
+  /v1/recommendations/{recommendationId}:
+    parameters:
+      - $ref: '#/components/parameters/RecommendationId'
+    get:
+      tags: [Recommendations]
+      operationId: getRecommendation
+      summary: Recommendation with rationale and agent breakdown
+      responses:
+        '200':
+          description: Recommendation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Recommendation' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Recommendations]
+      operationId: updateRecommendationStatus
+      summary: Accept, reject or close a recommendation (human-in-the-loop)
+      description: |
+        Allowed manual transitions: `proposed → accepted`, `proposed → rejected` (a `note` is required),
+        `accepted|active → closed`. All other transitions (`active`, `target_hit`, `stopped_out`, `expired`)
+        are made by the position monitor. Only accepted recommendations are tracked live; every
+        non-hold recommendation also gets a simulated outcome from the nightly evaluation job.
+        Requires the `analyst` role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: '#/components/schemas/RecommendationStatus' }
+                note: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Recommendation' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /v1/recommendations/{recommendationId}/performance:
+    parameters:
+      - $ref: '#/components/parameters/RecommendationId'
+    get:
+      tags: [Recommendations]
+      operationId: getRecommendationPerformance
+      summary: Realized/unrealized outcome vs. the trade plan
+      responses:
+        '200':
+          description: Performance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecommendationPerformance' }
+
+  # ---------------------------------------------------------------- Trade plans
+  /v1/recommendations/{recommendationId}/trade-plan:
+    parameters:
+      - $ref: '#/components/parameters/RecommendationId'
+    get:
+      tags: [Trade Plans]
+      operationId: getTradePlan
+      summary: Entry, stop loss, targets and position size for a recommendation
+      responses:
+        '200':
+          description: Trade plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TradePlan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Trade Plans]
+      operationId: regenerateTradePlan
+      summary: Recompute the trade plan with new parameters or fresh prices
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TradePlanParams' }
+      responses:
+        '200':
+          description: New trade plan (previous version retained)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TradePlan' }
+
+  /v1/trade-plans/compute:
+    post:
+      tags: [Trade Plans]
+      operationId: computeTradePlan
+      summary: Stateless trade-plan calculator
+      description: |
+        Computes entry zone, stop loss, targets and position size for a symbol and
+        direction without a full analysis run. Uses stored bars to derive ATR,
+        swing points, support/resistance and volatility.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - type: object
+                  required: [symbol, direction]
+                  properties:
+                    symbol: { type: string }
+                    direction: { $ref: '#/components/schemas/Direction' }
+                - $ref: '#/components/schemas/TradePlanParams'
+            example:
+              symbol: AAPL
+              direction: long
+              horizon: swing
+              entryStrategy: pullback
+              stopMethod: atr
+              atrMultiplier: 2.0
+              targetRMultiples: [1.5, 3.0]
+              riskProfile:
+                accountEquity: 50000
+                riskPerTradePct: 1.0
+      responses:
+        '200':
+          description: Trade plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TradePlan' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  # ---------------------------------------------------------------- Watchlists
+  /v1/watchlists:
+    get:
+      tags: [Watchlists]
+      operationId: listWatchlists
+      summary: List watchlists
+      responses:
+        '200':
+          description: Watchlists
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Watchlist' }
+    post:
+      tags: [Watchlists]
+      operationId: createWatchlist
+      summary: Create a watchlist (optionally with auto-analysis schedule)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WatchlistCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Watchlist' }
+
+  /v1/watchlists/{watchlistId}:
+    parameters:
+      - name: watchlistId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Watchlists]
+      operationId: getWatchlist
+      summary: Get a watchlist
+      responses:
+        '200':
+          description: Watchlist
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Watchlist' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Watchlists]
+      operationId: replaceWatchlist
+      summary: Replace a watchlist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WatchlistCreate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Watchlist' }
+    delete:
+      tags: [Watchlists]
+      operationId: deleteWatchlist
+      summary: Delete a watchlist
+      responses:
+        '204': { description: Deleted }
+
+  # ---------------------------------------------------------------- User (UI support)
+  /v1/me:
+    get:
+      tags: [User]
+      operationId: getCurrentUser
+      summary: Current user profile, roles and preferences
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/me/preferences:
+    get:
+      tags: [User]
+      operationId: getPreferences
+      summary: UI and risk preferences
+      responses:
+        '200':
+          description: Preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPreferences' }
+    put:
+      tags: [User]
+      operationId: updatePreferences
+      summary: Replace UI and risk preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserPreferences' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPreferences' }
+
+  # ---------------------------------------------------------------- Dashboard
+  /v1/dashboard/summary:
+    get:
+      tags: [Dashboard]
+      operationId: getDashboardSummary
+      summary: Aggregated data for the home dashboard (one round trip)
+      responses:
+        '200':
+          description: Summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DashboardSummary' }
+
+  # ---------------------------------------------------------------- Alerts
+  /v1/alerts:
+    get:
+      tags: [Alerts]
+      operationId: listAlerts
+      summary: Alert history (entry triggered, stop hit, target hit, ...)
+      parameters:
+        - name: symbol
+          in: query
+          schema: { type: string }
+        - name: kind
+          in: query
+          description: One or more kinds, comma-separated
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/AlertKind' }
+        - name: unacknowledged
+          in: query
+          schema: { type: boolean }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Alerts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/Alert' }
+
+  /v1/alerts/ack:
+    post:
+      tags: [Alerts]
+      operationId: acknowledgeAlerts
+      summary: Mark several alerts, or all of them, as read for the current user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                alertIds:
+                  type: array
+                  maxItems: 1000
+                  items: { type: string, format: uuid }
+                all:
+                  type: boolean
+                  description: Acknowledge every unacknowledged alert up to `before`
+                before: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  acknowledged: { type: integer }
+
+  /v1/alerts/{alertId}/ack:
+    parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Alerts]
+      operationId: acknowledgeAlert
+      summary: Mark an alert as read for the current user
+      responses:
+        '200':
+          description: Acknowledged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
+
+  # ---------------------------------------------------------------- Chart support
+  /v1/market-data/{symbol}/indicators:
+    parameters:
+      - $ref: '#/components/parameters/Symbol'
+    get:
+      tags: [Market Data]
+      operationId: getIndicatorSeries
+      summary: Indicator series for chart overlays and sub-panes
+      parameters:
+        - name: interval
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/BarInterval' }
+        - name: names
+          in: query
+          required: true
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 12
+            items: { type: string, examples: [ema_20, sma_50, sma_200, rsi_14, macd, atr_14, obv] }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Indicator series
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IndicatorSeries' }
+
+  # ---------------------------------------------------------------- Performance
+  /v1/performance/summary:
+    get:
+      tags: [Performance]
+      operationId: getPerformanceSummary
+      summary: Recommendation track record, grouped, with calibration bins
+      parameters:
+        - name: groupBy
+          in: query
+          schema:
+            type: string
+            enum: [none, agent, horizon, action, sector, prompt_version, month]
+            default: none
+        - name: source
+          in: query
+          description: Which outcomes to include. `all` uses the live outcome when there is one, otherwise the simulated one.
+          schema: { type: string, enum: [all, live, simulated], default: all }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Performance summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PerformanceSummary' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: HMAC-SHA256 of the raw body using the provider's shared secret.
+
+  headers:
+    Location:
+      description: URL of the created / accepted resource
+      schema: { type: string, format: uri-reference }
+
+  parameters:
+    SourceId:
+      name: sourceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RecommendationId:
+      name: recommendationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Symbol:
+      name: symbol
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9.\-^=:]{1,20}$', examples: [AAPL] }
+    From:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      schema: { type: string, format: date-time }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque pagination cursor from a previous response
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema: { type: string, maxLength: 128 }
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflict with current state
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: Request valid but cannot be processed (e.g. not enough history)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: Rate limit exceeded
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ---------- common
+    Problem:
+      type: object
+      description: RFC 9457 problem details
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+    Page:
+      type: object
+      properties:
+        nextCursor: { type: [string, 'null'] }
+        total: { type: integer }
+    Health:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, degraded, down] }
+        version: { type: string }
+        dependencies:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, degraded, down]
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: number }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+    JobStatus:
+      type: string
+      enum: [queued, running, succeeded, partially_succeeded, failed, cancelled]
+    Direction:
+      type: string
+      enum: [long, short]
+    Horizon:
+      type: string
+      description: intraday (<1d), swing (days–weeks), position (weeks–months), long_term (months–years)
+      enum: [intraday, swing, position, long_term]
+    AssetClass:
+      type: string
+      enum: [equity, etf, index, crypto, fx, future, option, bond]
+
+    # ---------- data sources
+    DataCategory:
+      type: string
+      enum: [market_data, fundamentals, news, filings, estimates, alternative]
+    ProviderType:
+      type: string
+      enum:
+        - yahoo_finance
+        - polygon
+        - alpha_vantage
+        - finnhub
+        - financial_modeling_prep
+        - tiingo
+        - twelve_data
+        - iex_cloud
+        - newsapi
+        - benzinga
+        - sec_edgar
+        - fred
+        - custom_rest
+    DataSourceCreate:
+      type: object
+      required: [name, provider, categories]
+      properties:
+        name: { type: string, examples: [Polygon Primary] }
+        provider: { $ref: '#/components/schemas/ProviderType' }
+        categories:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/DataCategory' }
+        baseUrl:
+          type: string
+          format: uri
+          description: Required for custom_rest
+        credentials:
+          type: object
+          writeOnly: true
+          description: Stored in the secrets vault; never returned
+          properties:
+            apiKey: { type: string }
+            apiSecret: { type: string }
+            oauthClientId: { type: string }
+            oauthClientSecret: { type: string }
+        priority:
+          type: integer
+          minimum: 1
+          description: Lower = preferred. Used for fallback chains per category.
+          default: 100
+        rateLimit:
+          type: object
+          properties:
+            requestsPerMinute: { type: integer }
+            requestsPerDay: { type: integer }
+        tier:
+          type: string
+          enum: [free, paid, enterprise]
+        enabled: { type: boolean, default: true }
+        options:
+          type: object
+          additionalProperties: true
+    DataSourceUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        credentials: { $ref: '#/components/schemas/DataSourceCreate/properties/credentials' }
+        priority: { type: integer, minimum: 1 }
+        rateLimit: { $ref: '#/components/schemas/DataSourceCreate/properties/rateLimit' }
+        enabled: { type: boolean }
+        options: { type: object, additionalProperties: true }
+    DataSource:
+      type: object
+      required: [id, name, provider, categories, enabled]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        provider: { $ref: '#/components/schemas/ProviderType' }
+        categories:
+          type: array
+          items: { $ref: '#/components/schemas/DataCategory' }
+        baseUrl: { type: string, format: uri }
+        credentialRef: { type: string, description: Vault path, readOnly: true }
+        priority: { type: integer }
+        rateLimit: { $ref: '#/components/schemas/DataSourceCreate/properties/rateLimit' }
+        tier: { type: string, enum: [free, paid, enterprise] }
+        enabled: { type: boolean }
+        health: { type: string, enum: [healthy, degraded, failing, unknown] }
+        lastSuccessAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ConnectivityTestResult:
+      type: object
+      properties:
+        ok: { type: boolean }
+        latencyMs: { type: integer }
+        message: { type: string }
+        sampleSymbol: { type: string }
+    ProviderUsage:
+      type: object
+      properties:
+        sourceId: { type: string, format: uuid }
+        requests: { type: integer }
+        errors: { type: integer }
+        throttled: { type: integer }
+        quotaRemaining: { type: [integer, 'null'] }
+        costEstimate: { $ref: '#/components/schemas/Money' }
+
+    # ---------- ingestion
+    IngestionDataType:
+      type: string
+      enum: [ohlcv, quotes, fundamentals, estimates, corporate_actions, news, filings, macro]
+    BarInterval:
+      type: string
+      enum: [1m, 5m, 15m, 30m, 1h, 4h, 1d, 1w, 1mo]
+    IngestionJobCreate:
+      type: object
+      required: [dataTypes]
+      properties:
+        symbols:
+          type: array
+          items: { type: string }
+          maxItems: 5000
+        watchlistId:
+          type: string
+          format: uuid
+          description: Alternative to symbols
+        dataTypes:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/IngestionDataType' }
+        interval: { $ref: '#/components/schemas/BarInterval' }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        sources:
+          type: array
+          description: Explicit providers; otherwise the per-category priority chain is used
+          items: { $ref: '#/components/schemas/ProviderType' }
+        mode:
+          type: string
+          enum: [incremental, backfill, full_refresh]
+          default: incremental
+        conflictPolicy:
+          type: string
+          description: How to resolve the same datapoint arriving from several providers
+          enum: [prefer_priority, prefer_latest, keep_all]
+          default: prefer_priority
+        priority:
+          type: string
+          enum: [low, normal, high]
+          default: normal
+    IngestionJob:
+      type: object
+      required: [id, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        request: { $ref: '#/components/schemas/IngestionJobCreate' }
+        scheduleId: { type: [string, 'null'], format: uuid }
+        progress:
+          type: object
+          properties:
+            totalTasks: { type: integer }
+            completedTasks: { type: integer }
+            failedTasks: { type: integer }
+            percent: { type: number }
+        stats:
+          type: object
+          properties:
+            rowsFetched: { type: integer }
+            rowsInserted: { type: integer }
+            rowsUpdated: { type: integer }
+            rowsRejected: { type: integer }
+            apiCalls: { type: integer }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    IngestionError:
+      type: object
+      properties:
+        symbol: { type: string }
+        provider: { $ref: '#/components/schemas/ProviderType' }
+        dataType: { $ref: '#/components/schemas/IngestionDataType' }
+        code: { type: string, examples: [RATE_LIMITED, NOT_FOUND, AUTH_FAILED, SCHEMA_MISMATCH] }
+        message: { type: string }
+        retryable: { type: boolean }
+        occurredAt: { type: string, format: date-time }
+    IngestionScheduleCreate:
+      type: object
+      required: [name, cron, job]
+      properties:
+        name: { type: string }
+        cron: { type: string, examples: ['30 21 * * 1-5'] }
+        timezone: { type: string, default: America/New_York }
+        job: { $ref: '#/components/schemas/IngestionJobCreate' }
+        enabled: { type: boolean, default: true }
+        triggerAnalysis:
+          type: boolean
+          description: Start an analysis run for affected symbols after a successful ingest
+          default: false
+    IngestionSchedule:
+      allOf:
+        - $ref: '#/components/schemas/IngestionScheduleCreate'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            lastRunAt: { type: [string, 'null'], format: date-time }
+            nextRunAt: { type: string, format: date-time }
+
+    # ---------- instruments & market data
+    Instrument:
+      type: object
+      required: [symbol, assetClass]
+      properties:
+        symbol: { type: string }
+        name: { type: string }
+        assetClass: { $ref: '#/components/schemas/AssetClass' }
+        exchange: { type: string }
+        currency: { type: string }
+        country: { type: string }
+        sector: { type: string }
+        industry: { type: string }
+        isin: { type: string }
+        cusip: { type: string }
+        figi: { type: string }
+        marketCap: { type: number }
+        sharesOutstanding: { type: number }
+        tickSize: { type: number, description: Minimum price increment; prices are rounded and displayed to it }
+        providerSymbols:
+          type: object
+          description: Provider-specific tickers, e.g. {"yahoo_finance":"BRK-B","polygon":"BRK.B"}
+          additionalProperties: { type: string }
+        active: { type: boolean }
+    Bar:
+      type: object
+      required: [t, o, h, l, c, v]
+      properties:
+        t: { type: string, format: date-time, description: Bar open time (UTC) }
+        o: { type: number }
+        h: { type: number }
+        l: { type: number }
+        c: { type: number }
+        v: { type: number }
+        vwap: { type: number }
+        trades: { type: integer }
+    BarSeries:
+      type: object
+      properties:
+        symbol: { type: string }
+        interval: { $ref: '#/components/schemas/BarInterval' }
+        adjusted: { type: boolean }
+        source: { $ref: '#/components/schemas/ProviderType' }
+        bars:
+          type: array
+          items: { $ref: '#/components/schemas/Bar' }
+    Quote:
+      type: object
+      properties:
+        symbol: { type: string }
+        last: { type: number }
+        bid: { type: number }
+        ask: { type: number }
+        bidSize: { type: number }
+        askSize: { type: number }
+        change: { type: number }
+        changePct: { type: number }
+        volume: { type: number }
+        marketState: { type: string, enum: [pre, regular, post, closed] }
+        delayed: { type: boolean }
+        source: { $ref: '#/components/schemas/ProviderType' }
+        asOf: { type: string, format: date-time }
+    CorporateAction:
+      type: object
+      properties:
+        type: { type: string, enum: [split, dividend, earnings, spinoff, merger] }
+        exDate: { type: string, format: date }
+        payDate: { type: string, format: date }
+        ratio: { type: number }
+        amount: { type: number }
+        details: { type: object, additionalProperties: true }
+
+    # ---------- fundamentals
+    FinancialStatement:
+      type: object
+      properties:
+        statement: { type: string, enum: [income, balance_sheet, cash_flow] }
+        period: { type: string, enum: [annual, quarterly, ttm] }
+        fiscalYear: { type: integer }
+        fiscalQuarter: { type: [integer, 'null'], minimum: 1, maximum: 4 }
+        periodEnd: { type: string, format: date }
+        reportedAt: { type: string, format: date-time }
+        currency: { type: string }
+        lineItems:
+          type: object
+          description: Normalized line items, e.g. revenue, grossProfit, operatingIncome, netIncome, eps, totalAssets, totalDebt, freeCashFlow
+          additionalProperties: { type: [number, 'null'] }
+        source: { $ref: '#/components/schemas/ProviderType' }
+    KeyMetrics:
+      type: object
+      properties:
+        symbol: { type: string }
+        asOf: { type: string, format: date }
+        valuation:
+          type: object
+          properties:
+            peTtm: { type: number }
+            forwardPe: { type: number }
+            pegRatio: { type: number }
+            priceToSales: { type: number }
+            priceToBook: { type: number }
+            evToEbitda: { type: number }
+            fcfYield: { type: number }
+            dividendYield: { type: number }
+        profitability:
+          type: object
+          properties:
+            grossMargin: { type: number }
+            operatingMargin: { type: number }
+            netMargin: { type: number }
+            roe: { type: number }
+            roic: { type: number }
+        growth:
+          type: object
+          properties:
+            revenueYoY: { type: number }
+            epsYoY: { type: number }
+            revenue3yCagr: { type: number }
+        health:
+          type: object
+          properties:
+            debtToEquity: { type: number }
+            currentRatio: { type: number }
+            interestCoverage: { type: number }
+            altmanZ: { type: number }
+            piotroskiF: { type: integer, minimum: 0, maximum: 9 }
+    AnalystEstimates:
+      type: object
+      properties:
+        symbol: { type: string }
+        epsNextQ: { type: number }
+        epsNextY: { type: number }
+        revenueNextY: { type: number }
+        priceTargetMean: { type: number }
+        priceTargetHigh: { type: number }
+        priceTargetLow: { type: number }
+        ratings:
+          type: object
+          properties:
+            strongBuy: { type: integer }
+            buy: { type: integer }
+            hold: { type: integer }
+            sell: { type: integer }
+            strongSell: { type: integer }
+        revisions30d:
+          type: object
+          properties:
+            up: { type: integer }
+            down: { type: integer }
+    Filing:
+      type: object
+      properties:
+        accessionNo: { type: string }
+        formType: { type: string }
+        filedAt: { type: string, format: date-time }
+        url: { type: string, format: uri }
+        summary: { type: string }
+
+    # ---------- news
+    NewsArticle:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        headline: { type: string }
+        summary: { type: string }
+        url: { type: string, format: uri }
+        publisher: { type: string }
+        source: { $ref: '#/components/schemas/ProviderType' }
+        publishedAt: { type: string, format: date-time }
+        symbols:
+          type: array
+          items: { type: string }
+        topics:
+          type: array
+          items: { type: string, examples: [earnings, m&a, guidance, litigation, macro] }
+        sentiment: { $ref: '#/components/schemas/SentimentScore' }
+        relevance: { type: number, minimum: 0, maximum: 1 }
+        dedupeHash: { type: string }
+    SentimentScore:
+      type: object
+      properties:
+        score: { type: number, minimum: -1, maximum: 1 }
+        label: { type: string, enum: [very_negative, negative, neutral, positive, very_positive] }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        model: { type: string, examples: [finbert-v2, llm-claude] }
+    SentimentSeries:
+      type: object
+      properties:
+        symbol: { type: string }
+        bucket: { type: string }
+        points:
+          type: array
+          items:
+            type: object
+            properties:
+              t: { type: string, format: date-time }
+              avgScore: { type: number }
+              volume: { type: integer, description: Article count }
+              positive: { type: integer }
+              negative: { type: integer }
+
+    # ---------- analysis / agents
+    AgentType:
+      type: string
+      enum: [technical, fundamental, sentiment, risk, macro]
+    Signal:
+      type: string
+      enum: [strong_sell, sell, neutral, buy, strong_buy]
+    RiskProfile:
+      type: object
+      properties:
+        accountEquity: { type: number, minimum: 0 }
+        riskPerTradePct:
+          type: number
+          minimum: 0.1
+          maximum: 5
+          default: 1
+          description: Percent of equity risked between entry and stop
+        maxPositionPct: { type: number, minimum: 1, maximum: 100, default: 10 }
+        riskTolerance: { type: string, enum: [conservative, moderate, aggressive], default: moderate }
+        allowShort: { type: boolean, default: false }
+    AnalysisRunCreate:
+      type: object
+      required: [symbols]
+      properties:
+        symbols:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { type: string }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        agents:
+          type: array
+          items: { $ref: '#/components/schemas/AgentType' }
+          default: [technical, fundamental, sentiment, risk]
+        agentWeights:
+          type: object
+          description: Override default consolidation weights (normalized server-side)
+          additionalProperties: { type: number, minimum: 0 }
+        refreshData:
+          type: boolean
+          description: Run an incremental ingestion before analysis if data is stale
+          default: true
+        riskProfile: { $ref: '#/components/schemas/RiskProfile' }
+        tradePlan: { $ref: '#/components/schemas/TradePlanParams' }
+        callbackUrl: { type: string, format: uri }
+    AnalysisRun:
+      type: object
+      required: [id, status, symbols, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        stage:
+          type: string
+          enum: [data_check, ingesting, dispatching, agents_running, consolidating, planning, done]
+        symbols:
+          type: array
+          items: { type: string }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        agentResults:
+          type: array
+          items: { $ref: '#/components/schemas/AgentResult' }
+        consolidated:
+          type: array
+          items: { $ref: '#/components/schemas/ConsolidatedSignal' }
+        recommendationIds:
+          type: array
+          items: { type: string, format: uuid }
+        usage:
+          type: object
+          properties:
+            llmInputTokens: { type: integer }
+            llmOutputTokens: { type: integer }
+            toolCalls: { type: integer }
+            durationMs: { type: integer }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    AgentResult:
+      type: object
+      required: [agentType, symbol, status]
+      properties:
+        taskId: { type: string, format: uuid }
+        agentType: { $ref: '#/components/schemas/AgentType' }
+        symbol: { type: string }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        signal: { $ref: '#/components/schemas/Signal' }
+        score:
+          type: number
+          minimum: -1
+          maximum: 1
+          description: Normalized directional score (-1 bearish … +1 bullish)
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        summary: { type: string }
+        keyFindings:
+          type: array
+          items:
+            type: object
+            properties:
+              factor: { type: string, examples: [rsi_14, pe_vs_sector, earnings_beat] }
+              value: {}
+              impact: { type: string, enum: [bullish, bearish, neutral] }
+              weight: { type: number }
+              note: { type: string }
+        levels:
+          description: Price levels discovered (technical agent)
+          $ref: '#/components/schemas/PriceLevels'
+        veto:
+          type: [string, 'null']
+          description: Risk agent only. A veto forces the consolidated action to hold (e.g. earnings_within_horizon, liquidity_too_low)
+        riskModifier:
+          type: [number, 'null']
+          minimum: 0.5
+          maximum: 1.0
+          description: Risk agent only. Multiplies the position size
+        toolCalls:
+          type: array
+          items: { $ref: '#/components/schemas/ToolCallRecord' }
+        dataAsOf: { type: string, format: date-time }
+        model: { type: string }
+        promptVersion: { type: string }
+        usage:
+          type: object
+          properties:
+            llmInputTokens: { type: integer }
+            llmOutputTokens: { type: integer }
+            toolCalls: { type: integer }
+            durationMs: { type: integer }
+        error: { $ref: '#/components/schemas/Problem' }
+    ToolCallRecord:
+      type: object
+      properties:
+        server: { type: string, examples: [technicals-mcp] }
+        tool: { type: string, examples: [compute_indicators] }
+        arguments: { type: object, additionalProperties: true }
+        resultDigest: { type: string, description: SHA-256 of tool result for audit }
+        latencyMs: { type: integer }
+        isError: { type: boolean }
+    PriceLevels:
+      type: object
+      properties:
+        support:
+          type: array
+          items: { type: number }
+        resistance:
+          type: array
+          items: { type: number }
+        swingHigh: { type: number }
+        swingLow: { type: number }
+        atr14: { type: number }
+        ema20: { type: number }
+        sma50: { type: number }
+        sma200: { type: number }
+        vwap: { type: number }
+    ConsolidatedSignal:
+      type: object
+      properties:
+        symbol: { type: string }
+        compositeScore: { type: number, minimum: -1, maximum: 1 }
+        signal:
+          description: Final signal after demotion, conflict cap and vetoes. `neutral` maps to the `hold` action.
+          $ref: '#/components/schemas/Signal'
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        agreement:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 1 = all agents agree on direction
+        contributions:
+          type: array
+          items:
+            type: object
+            properties:
+              agentType: { $ref: '#/components/schemas/AgentType' }
+              weight: { type: number }
+              score: { type: number }
+              confidence: { type: number }
+              weightedContribution: { type: number }
+        conflicts:
+          type: array
+          items: { type: string }
+        vetoes:
+          type: array
+          description: Hard rules that overrode the score (e.g. earnings in 2 days, risk agent veto, risk_agent_missing)
+          items: { type: string }
+        missingAgents:
+          type: array
+          description: Requested agents that timed out or failed
+          items: { $ref: '#/components/schemas/AgentType' }
+        calibrated:
+          type: boolean
+          description: False while confidence uses the cold-start mapping (not enough closed outcomes yet)
+        rationale: { type: string }
+    AgentDefinition:
+      type: object
+      properties:
+        type: { $ref: '#/components/schemas/AgentType' }
+        description: { type: string }
+        model: { type: string }
+        promptVersion: { type: string }
+        defaultWeight: { type: number }
+        timeoutSeconds: { type: integer }
+        maxToolCalls: { type: integer }
+        tools:
+          type: array
+          items:
+            type: object
+            properties:
+              server: { type: string }
+              tool: { type: string }
+        enabled: { type: boolean }
+    AgentDefinitionUpdate:
+      type: object
+      properties:
+        model: { type: string }
+        promptVersion: { type: string }
+        defaultWeight: { type: number, minimum: 0 }
+        timeoutSeconds: { type: integer }
+        maxToolCalls: { type: integer }
+        tools: { $ref: '#/components/schemas/AgentDefinition/properties/tools' }
+        enabled: { type: boolean }
+    McpServerCreate:
+      type: object
+      required: [id, transport]
+      properties:
+        id: { type: string, examples: [technicals-mcp] }
+        transport: { type: string, enum: [streamable_http, stdio] }
+        url: { type: string, format: uri }
+        command: { type: string }
+        authRef: { type: string, description: Vault path for server credentials }
+    McpServer:
+      allOf:
+        - $ref: '#/components/schemas/McpServerCreate'
+        - type: object
+          properties:
+            status: { type: string, enum: [connected, disconnected, error] }
+            protocolVersion: { type: string }
+            toolCount: { type: integer }
+            lastSeenAt: { type: string, format: date-time }
+    McpTool:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        inputSchema: { type: object, additionalProperties: true }
+        outputSchema: { type: object, additionalProperties: true }
+        annotations:
+          type: object
+          properties:
+            readOnlyHint: { type: boolean }
+            idempotentHint: { type: boolean }
+    TraceSpan:
+      type: object
+      properties:
+        spanId: { type: string }
+        parentSpanId: { type: [string, 'null'] }
+        name: { type: string }
+        kind: { type: string, enum: [orchestrator, agent, tool_call, llm_call, db] }
+        startedAt: { type: string, format: date-time }
+        durationMs: { type: integer }
+        attributes: { type: object, additionalProperties: true }
+
+    # ---------- recommendations
+    RecommendationAction:
+      type: string
+      enum: [strong_buy, buy, hold, sell, strong_sell]
+    RecommendationStatus:
+      type: string
+      enum: [proposed, accepted, rejected, active, target_hit, stopped_out, expired, closed]
+    Recommendation:
+      type: object
+      required: [id, symbol, action, confidence, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        symbol: { type: string }
+        action: { $ref: '#/components/schemas/RecommendationAction' }
+        direction: { $ref: '#/components/schemas/Direction' }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        compositeScore: { type: number, minimum: -1, maximum: 1 }
+        consolidated: { $ref: '#/components/schemas/ConsolidatedSignal' }
+        thesis: { type: string }
+        risks:
+          type: array
+          items: { type: string }
+        catalysts:
+          type: array
+          items:
+            type: object
+            properties:
+              event: { type: string }
+              date: { type: string, format: date }
+        priceAtRecommendation: { type: number }
+        tradePlan: { $ref: '#/components/schemas/TradePlan' }
+        status: { $ref: '#/components/schemas/RecommendationStatus' }
+        validUntil: { type: string, format: date-time }
+        dataAsOf: { type: string, format: date-time, description: Oldest input data used by any agent }
+        provenance:
+          type: object
+          readOnly: true
+          properties:
+            models:
+              type: object
+              description: Model per agent type
+              additionalProperties: { type: string }
+            promptVersions:
+              type: object
+              description: Prompt version per agent type
+              additionalProperties: { type: string }
+            calibratorVersion: { type: [string, 'null'] }
+        disclaimer: { type: string }
+        createdAt: { type: string, format: date-time }
+    RecommendationPerformance:
+      type: object
+      properties:
+        recommendationId: { type: string, format: uuid }
+        source:
+          type: string
+          enum: [live, simulated]
+          description: live = tracked by the position monitor after acceptance; simulated = replayed on daily bars by the evaluation job
+        entryFilled: { type: boolean }
+        entryPrice: { type: number }
+        currentPrice: { type: number }
+        exitPrice: { type: [number, 'null'] }
+        exitReason: { type: [string, 'null'], enum: [target_1, target_2, target_3, stop_loss, trailing_stop, time_stop, manual, null] }
+        returnPct: { type: number }
+        rMultiple: { type: number, description: Return expressed in units of initial risk }
+        maxFavorableExcursionPct: { type: number }
+        maxAdverseExcursionPct: { type: number }
+        holdingDays: { type: number }
+
+    # ---------- trade plans
+    EntryStrategy:
+      type: string
+      enum: [market, pullback, breakout, limit_at_support, scale_in]
+    StopMethod:
+      type: string
+      enum: [atr, swing, support_resistance, percent, volatility, composite]
+    TradePlanParams:
+      type: object
+      properties:
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        entryStrategy: { $ref: '#/components/schemas/EntryStrategy' }
+        stopMethod: { $ref: '#/components/schemas/StopMethod' }
+        atrPeriod: { type: integer, default: 14 }
+        atrMultiplier:
+          type: number
+          default: 2.0
+          description: Stop distance in ATRs (atr / composite methods)
+        percentStop: { type: number, description: For percent method, e.g. 0.07 = 7% }
+        targetRMultiples:
+          type: array
+          items: { type: number }
+          default: [1.5, 3.0]
+        minRewardRisk:
+          type: number
+          default: 2.0
+          description: Plans below this reward:risk to first target-weighted average are flagged not_actionable
+        trailingStop:
+          type: object
+          properties:
+            enabled: { type: boolean, default: true }
+            method: { type: string, enum: [atr_chandelier, ema, percent], default: atr_chandelier }
+            activateAtR: { type: number, default: 1.0 }
+            atrMultiplier: { type: number, default: 3.0 }
+        timeStopDays: { type: integer, description: Exit if no progress after N trading days }
+        riskProfile: { $ref: '#/components/schemas/RiskProfile' }
+    TradePlan:
+      type: object
+      required: [symbol, direction, entry, stopLoss, targets]
+      properties:
+        id: { type: string, format: uuid }
+        recommendationId: { type: [string, 'null'], format: uuid }
+        version: { type: integer }
+        symbol: { type: string }
+        direction: { $ref: '#/components/schemas/Direction' }
+        horizon: { $ref: '#/components/schemas/Horizon' }
+        referencePrice: { type: number, description: Last price used for the computation }
+        entry:
+          type: object
+          required: [type]
+          properties:
+            type: { $ref: '#/components/schemas/EntryStrategy' }
+            orderType: { type: string, enum: [market, limit, stop, stop_limit] }
+            price: { type: number, description: Preferred entry }
+            zoneLow: { type: number }
+            zoneHigh: { type: number }
+            trigger: { type: string, examples: ['Daily close above 189.40 on volume > 1.5x 20d avg'] }
+            validUntil: { type: string, format: date-time }
+            scaleIn:
+              type: array
+              items:
+                type: object
+                properties:
+                  price: { type: number }
+                  fraction: { type: number }
+        stopLoss:
+          type: object
+          required: [price]
+          properties:
+            price: { type: number }
+            method: { $ref: '#/components/schemas/StopMethod' }
+            distance: { type: number }
+            distancePct: { type: number }
+            atrMultiple: { type: number }
+            rationale: { type: string }
+        targets:
+          type: array
+          items:
+            type: object
+            required: [price]
+            properties:
+              label: { type: string, examples: [T1, T2] }
+              price: { type: number }
+              rMultiple: { type: number }
+              exitFraction: { type: number, description: Fraction of position to sell at this target }
+              basis: { type: string, examples: [resistance, r_multiple, analyst_target, fib_extension] }
+        trailingStop: { $ref: '#/components/schemas/TradePlanParams/properties/trailingStop' }
+        timeStopDays: { type: [integer, 'null'] }
+        riskReward:
+          type: object
+          properties:
+            riskPerShare: { type: number }
+            rewardToFirstTarget: { type: number }
+            weightedRewardRisk: { type: number }
+            expectedValueR:
+              type: number
+              description: p(win)*avgWinR - p(loss)*1, using calibrated confidence
+        positionSizing:
+          type: object
+          properties:
+            shares: { type: integer }
+            notional: { type: number }
+            riskAmount: { type: number }
+            pctOfEquity: { type: number }
+            cappedBy: { type: string, enum: [risk_budget, max_position, liquidity, none] }
+        invalidation: { type: string, description: Condition that voids the setup before entry }
+        actionable: { type: boolean }
+        warnings:
+          type: array
+          items: { type: string, examples: [earnings_within_horizon, low_liquidity, gap_risk, reward_risk_below_min] }
+        computedAt: { type: string, format: date-time }
+
+    # ---------- watchlists
+    WatchlistCreate:
+      type: object
+      required: [name, symbols]
+      properties:
+        name: { type: string }
+        symbols:
+          type: array
+          items: { type: string }
+        autoAnalysis:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            cron: { type: string }
+            horizon: { $ref: '#/components/schemas/Horizon' }
+            notifyOn:
+              type: array
+              items: { $ref: '#/components/schemas/RecommendationAction' }
+    Watchlist:
+      allOf:
+        - $ref: '#/components/schemas/WatchlistCreate'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            createdAt: { type: string, format: date-time }
+
+    # ---------- UI support
+    Role:
+      type: string
+      enum: [viewer, analyst, admin]
+    UserPreferences:
+      type: object
+      properties:
+        riskProfile: { $ref: '#/components/schemas/RiskProfile' }
+        defaultHorizon: { $ref: '#/components/schemas/Horizon' }
+        timezone: { type: string, default: America/New_York }
+        theme: { type: string, enum: [system, light, dark], default: system }
+        chart:
+          type: object
+          properties:
+            defaultInterval: { $ref: '#/components/schemas/BarInterval' }
+            overlays:
+              type: array
+              items: { type: string }
+              default: [ema_20, sma_50, sma_200]
+            panes:
+              type: array
+              items: { type: string }
+              default: [volume, rsi_14]
+        notifications:
+          type: object
+          properties:
+            inApp: { type: boolean, default: true }
+            email: { type: boolean, default: false }
+            alertKinds:
+              type: array
+              items: { $ref: '#/components/schemas/AlertKind' }
+    UserProfile:
+      type: object
+      required: [id, email, roles]
+      properties:
+        id: { type: string }
+        email: { type: string, format: email }
+        name: { type: string }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/Role' }
+        preferences: { $ref: '#/components/schemas/UserPreferences' }
+    AlertKind:
+      type: string
+      enum: [entry_triggered, entry_zone_reached, entry_expired, stop_hit, target_hit, trailing_stop_moved, trailing_stop_hit, time_stop, invalidated]
+    Alert:
+      type: object
+      required: [id, symbol, kind, at]
+      properties:
+        id: { type: string, format: uuid }
+        recommendationId: { type: string, format: uuid }
+        planId: { type: string, format: uuid }
+        symbol: { type: string }
+        kind: { $ref: '#/components/schemas/AlertKind' }
+        targetLabel: { type: string }
+        price: { type: number }
+        levelPrice: { type: number }
+        newStopPrice: { type: number }
+        acknowledged: { type: boolean }
+        at: { type: string, format: date-time }
+    DashboardSummary:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        marketState: { type: string, enum: [pre, regular, post, closed] }
+        counts:
+          type: object
+          properties:
+            proposed: { type: integer }
+            active: { type: integer }
+            closedLast30d: { type: integer }
+            unacknowledgedAlerts: { type: integer }
+        openPositions:
+          type: array
+          items:
+            type: object
+            properties:
+              recommendationId: { type: string, format: uuid }
+              symbol: { type: string }
+              direction: { $ref: '#/components/schemas/Direction' }
+              entryPrice: { type: number }
+              lastPrice: { type: number }
+              stopPrice: { type: number }
+              nextTarget: { type: number }
+              unrealizedR: { type: number }
+              unrealizedPct: { type: number }
+        topRecommendations:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/Recommendation' }
+        recentRuns:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/AnalysisRun' }
+        recentAlerts:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/Alert' }
+        trackRecord30d:
+          type: object
+          properties:
+            trades: { type: integer }
+            hitRate: { type: number }
+            avgR: { type: number }
+            expectancyR: { type: number }
+        dataHealth:
+          type: array
+          items:
+            type: object
+            properties:
+              sourceId: { type: string, format: uuid }
+              name: { type: string }
+              health: { type: string, enum: [healthy, degraded, failing, unknown] }
+              lastSuccessAt: { type: [string, 'null'], format: date-time }
+    IndicatorSeries:
+      type: object
+      properties:
+        symbol: { type: string }
+        interval: { $ref: '#/components/schemas/BarInterval' }
+        series:
+          type: object
+          description: 'Keyed by indicator name; multi-output indicators use sub-keys, e.g. macd.line, macd.signal, macd.hist'
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              properties:
+                t: { type: string, format: date-time }
+                v: { type: [number, 'null'] }
+    PerformanceSummary:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string, description: 'Group value, or "all"' }
+              trades: { type: integer }
+              hitRate: { type: number }
+              avgR: { type: number }
+              expectancyR: { type: number }
+              avgHoldingDays: { type: number }
+              maxDrawdownR: { type: number }
+              brierScore: { type: number }
+        equityCurveR:
+          type: array
+          items:
+            type: object
+            properties:
+              t: { type: string, format: date }
+              cumulativeR: { type: number }
+        calibration:
+          type: array
+          description: Reliability bins of predicted confidence vs observed win rate
+          items:
+            type: object
+            properties:
+              binLow: { type: number }
+              binHigh: { type: number }
+              predicted: { type: number }
+              observed: { type: number }
+              count: { type: integer }
+        rDistribution:
+          type: array
+          items:
+            type: object
+            properties:
+              bucket: { type: string, examples: ['-1..-0.5', '1..2'] }
+              count: { type: integer }

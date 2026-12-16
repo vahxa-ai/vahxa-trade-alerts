@@ -1,0 +1,4 @@
+# Keep LF everywhere: generated files are compared byte-for-byte in CI.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
