@@ -2299,8 +2299,11 @@ components:
         atrPeriod: { type: integer, default: 14 }
         atrMultiplier:
           type: number
-          default: 2.0
-          description: Stop distance in ATRs (atr / composite methods)
+          exclusiveMinimum: 0
+          description: |
+            Stop distance in ATRs for the `atr` method, and the fallback when `composite` finds no
+            structural level. Default depends on the horizon: intraday 1.0, swing 2.0, position 2.5,
+            long_term 3.0.
         percentStop: { type: number, description: For percent method, e.g. 0.07 = 7% }
         targetRMultiples:
           type: array
@@ -2309,7 +2312,7 @@ components:
         minRewardRisk:
           type: number
           default: 2.0
-          description: Plans below this reward:risk to first target-weighted average are flagged not_actionable
+          description: Minimum weighted reward:risk, Σ(exitFraction × rMultiple) over the targets. Plans below it get actionable=false and the warning reward_risk_below_min
         trailingStop:
           type: object
           properties:
@@ -2317,7 +2320,10 @@ components:
             method: { type: string, enum: [atr_chandelier, ema, percent], default: atr_chandelier }
             activateAtR: { type: number, default: 1.0 }
             atrMultiplier: { type: number, default: 3.0 }
-        timeStopDays: { type: integer, description: Exit if no progress after N trading days }
+        timeStopDays:
+          type: integer
+          minimum: 1
+          description: Exit if the price has not reached +0.5R after N trading days. Default by horizon - intraday 1, swing 10, position 30, long_term 90
         riskProfile: { $ref: '#/components/schemas/RiskProfile' }
     TradePlan:
       type: object
@@ -2392,7 +2398,7 @@ components:
         actionable: { type: boolean }
         warnings:
           type: array
-          items: { type: string, examples: [earnings_within_horizon, low_liquidity, gap_risk, reward_risk_below_min] }
+          items: { type: string, examples: [earnings_within_horizon, low_liquidity, reward_risk_below_min, negative_expected_value, stop_too_wide, position_size_zero, short_not_allowed, no_structural_level] }
         computedAt: { type: string, format: date-time }
 
     # ---------- watchlists

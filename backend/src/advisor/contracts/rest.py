@@ -1018,9 +1018,10 @@ class TradePlanParams(BaseModel):
     stop_method: StopMethod | None = Field(None, alias="stopMethod")
     atr_period: int | None = Field(14, alias="atrPeriod")
     atr_multiplier: float | None = Field(
-        2.0,
+        None,
         alias="atrMultiplier",
-        description="Stop distance in ATRs (atr / composite methods)",
+        description="Stop distance in ATRs for the `atr` method, and the fallback when `composite` finds no\nstructural level. Default depends on the horizon: intraday 1.0, swing 2.0, position 2.5,\nlong_term 3.0.\n",
+        gt=0.0,
     )
     percent_stop: float | None = Field(
         None, alias="percentStop", description="For percent method"
@@ -1029,13 +1030,14 @@ class TradePlanParams(BaseModel):
     min_reward_risk: float | None = Field(
         2.0,
         alias="minRewardRisk",
-        description="Plans below this reward:risk to first target-weighted average are flagged not_actionable",
+        description="Minimum weighted reward:risk, Σ(exitFraction × rMultiple) over the targets. Plans below it get actionable=false and the warning reward_risk_below_min",
     )
     trailing_stop: TrailingStop | None = Field(None, alias="trailingStop")
     time_stop_days: int | None = Field(
         None,
         alias="timeStopDays",
-        description="Exit if no progress after N trading days",
+        description="Exit if the price has not reached +0.5R after N trading days. Default by horizon - intraday 1, swing 10, position 30, long_term 90",
+        ge=1,
     )
     risk_profile: RiskProfile | None = Field(None, alias="riskProfile")
 

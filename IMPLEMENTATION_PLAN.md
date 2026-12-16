@@ -291,3 +291,19 @@ Critical path: ingestion → read APIs/indicators → MCP tools → agents/orche
 | Event models from `asyncapi.yaml` (Python and TypeScript) | To do | |
 
 Exit criteria still to show: `docker compose up` gives a healthy stack, and CI runs green on a PR.
+
+### Phase 2 (pulled forward): trade-plan engine
+
+The engine needs no infrastructure, so it was built ahead of Phases 1–2.
+
+| Item | Status | Where |
+|---|---|---|
+| Engine: 5 entry strategies, default selection, 6 stop methods, targets with snapping, scale-out, trailing and time stops, invalidation | Done | `backend/src/advisor/tradeplan/engine.py` |
+| Quality gates (reward:risk, EV with cold-start p), warnings, `actionable` | Done | same |
+| Position sizing (risk budget, max position, liquidity, risk modifier) | Done | same |
+| Tick-size rounding rules | Done | `rounding.py`; spec in `ARCHITECTURE.md` §5.6 |
+| Mapping to and from the REST contract | Done | `contract.py` |
+| Tests: §5.5 golden example, one test per rule, property tests (invariants, long/short mirror) | Done (50 tests) | `backend/tests/tradeplan/` |
+| Spec updated with every rule the engine had to pin down | Done | `ARCHITECTURE.md` §5, `openapi.yaml` `TradePlanParams`, `UI_SPEC.md` mockups |
+| `POST /v1/trade-plans/compute` | To do: needs ATR, EMA20, levels and swing points computed from stored bars (indicator library, Phase 2) | |
+| Exchange holiday calendar for entry expiry and time stops | To do: weekends are skipped, holidays are not yet | |

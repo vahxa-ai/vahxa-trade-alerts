@@ -104,7 +104,7 @@ The **Data** column under each page names the `operationId`s from `openapi.yaml`
 └──────────────┴──────────────┴──────────────┴──────────────┘
 ┌─ Open positions ──────────────────────────────────────────┐
 │ Sym  Dir  Entry   Last    Stop    Next T   uR    progress │
-│ NVDA ▲L   98.00  101.20  95.18   102.24  +1.13  ███████░  │
+│ NVDA ▲L   98.00  101.20  95.17   102.24  +1.13  ███████░  │
 │ MSFT ▲L  412.50  409.10 401.00   430.00  -0.30  ██░░░░░░  │
 └───────────────────────────────────────────────────────────┘
 ┌─ Top new recommendations ─────────┐┌─ Live activity ───────┐
@@ -147,17 +147,17 @@ The **Data** column under each page names the `operationId`s from `openapi.yaml`
 │  Price chart (1D) ─ candles + EMA20/50/200         │  TRADE PLAN  v1  ✓ actionable
 │                                                   │  Entry   pullback · limit │
 │   ── T2 105.25 ─────────────────── (green dashed) │          98.00 (97.38–98.63)
-│   ── T1 102.24 ─────────────────── (green dashed) │  Stop    95.18 (composite,│
+│   ── T1 102.24 ─────────────────── (green dashed) │  Stop    95.17 (composite,│
 │   ░░ entry zone 97.38–98.63 ░░░░ (shaded band)    │          1.13 ATR, -2.9%) │
-│   ── STOP 95.18 ────────────────── (red solid)    │  T1  102.24 1.5R  sell 50%│
-│   ▼ recommendation marker                         │  T2  105.25 2.57R sell 50%│
+│   ── STOP 95.17 ────────────────── (red solid)    │  T1  102.24 1.5R  sell 50%│
+│   ▼ recommendation marker                         │  T2  105.25 2.56R sell 50%│
 │  [1D|1W|1H]  [+ indicator]  volume / RSI panes    │  Trail  chandelier 3·ATR @+1R
 │                                                   │  Time stop 10 days        │
 │                                                   │  R:R 2.03 · EV +0.67R     │
 │                                                   │  Size 102 sh · $9,996     │
-│                                                   │       risk $288 (cap: max │
+│                                                   │       risk $289 (cap: max │
 │                                                   │       position)           │
-│                                                   │  Invalidation: close <95.18
+│                                                   │  Invalidation: close <95.17
 │                                                   │  [Recalculate…] [Copy]    │
 ├───────────────────────────────────────────────────┴──────────────────────────┤
 │ CONSOLIDATION  agreement 0.78                                                │

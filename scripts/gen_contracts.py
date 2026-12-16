@@ -37,6 +37,12 @@ ARGS = [
 def generate(target: Path) -> None:
     cmd = [sys.executable, "-m", "datamodel_code_generator", "--input", str(SPEC), "--output", str(target), *ARGS]
     subprocess.run(cmd, check=True)  # noqa: S603 - fixed argv, no shell
+    # Always LF, whatever the OS: the file is compared byte-for-byte in CI (.gitattributes keeps LF too).
+    target.write_bytes(target.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def _lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8").replace("\r\n", "\n").splitlines(keepends=True)
 
 
 def main() -> int:
@@ -50,8 +56,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         fresh = Path(tmp) / "rest.py"
         generate(fresh)
-        new = fresh.read_text(encoding="utf-8").splitlines(keepends=True)
-    old = OUT.read_text(encoding="utf-8").splitlines(keepends=True) if OUT.exists() else []
+        new = _lines(fresh)
+    old = _lines(OUT) if OUT.exists() else []
     if new == old:
         print("contracts up to date")
         return 0

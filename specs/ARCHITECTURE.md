@@ -245,9 +245,9 @@ Finally, an LLM "synthesizer" step writes the `thesis`, `risks` and `rationale` 
 
 ## 5. Entry, exit and stop loss (trade-plan service)
 
-The trade-plan service is deterministic. It takes these inputs:
+The trade-plan service is deterministic. Its engine is `backend/src/advisor/tradeplan/` (the same code serves `POST /v1/trade-plans/compute`, the trade-plan service and `tradeplan-mcp`). It takes these inputs:
 - The direction from the consolidated signal
-- `levels` from the technical agent (or recomputed)
+- `levels` from the technical agent (or recomputed). Support and resistance lists are ordered **strongest first**.
 - ATR(14)
 - The horizon
 - `TradePlanParams` and `RiskProfile`
@@ -256,38 +256,42 @@ The trade-plan service is deterministic. It takes these inputs:
 
 | `entryStrategy` | Long rule (mirror for short) | When it is chosen by default |
 |---|---|---|
-| `pullback` | Zone = EMA20 ± 0.25·ATR, clipped so it stays above the nearest support. Limit order at the midpoint. | Uptrend with RSI not overbought; price > 0.5·ATR above EMA20 (above the zone, so waiting for a pullback makes sense) |
-| `breakout` | Buy-stop at resistance + 0.1·ATR. Trigger: daily close above resistance on volume > 1.5× the 20-day average. | Consolidation under resistance, tight range |
+| `pullback` | Zone = EMA20 ± 0.25·ATR, clipped so it stays above the nearest support. Limit order at the midpoint of the zone. | Price above the zone (> 0.25·ATR above EMA20), so waiting for a pullback makes sense; also inside the zone when confidence is below 0.7 |
+| `breakout` | Buy-stop at the nearest resistance above the price + 0.1·ATR. Trigger: daily close above that resistance on volume > 1.5× the 20-day average. | Consolidation under resistance, tight range |
 | `limit_at_support` | Limit at the strongest support + 0.1·ATR | Range-bound, mean reversion |
-| `market` | Last price | Price already inside the zone, high-confidence signal |
+| `market` | Last price | Price already inside the zone with confidence ≥ 0.7; or price below the zone (a pullback limit would sit above the market); or no EMA20 |
 | `scale_in` | 50% at the zone top, 50% at the zone bottom | Position or long-term horizon |
 
-The entry expires after N bars (intraday 1, swing 5, position 10). An `invalidation` rule, such as "daily close below 95.18 before fill", cancels the setup.
+When several defaults apply, the first match wins in this order: `scale_in` (position or long-term horizon), `limit_at_support` (range-bound), `breakout` (consolidating), then the EMA20 rules for `pullback` and `market`.
+
+The entry expires after N trading days (intraday 1, swing 5, position 10, long_term 20). An `invalidation` rule, such as "daily close below 95.17 before fill", cancels the setup.
 
 ### 5.2 Stop loss
 
 | `stopMethod` | Long stop |
 |---|---|
-| `atr` | entry − k·ATR (k: intraday 1.0, swing 2.0, position 2.5–3.0) |
+| `atr` | entry − k·ATR (k: `atrMultiplier`, else intraday 1.0, swing 2.0, position 2.5, long_term 3.0) |
 | `swing` | last swing low − 0.25·ATR buffer |
 | `support_resistance` | strongest support below entry − 0.25·ATR |
 | `percent` | entry·(1 − p) |
-| `volatility` | entry − z·σ_daily·√(holding days) |
-| **`composite` (default)** | Structural stop (swing/support − buffer), with the distance clamped to **[1.0·ATR, 3.0·ATR]**. Below 1 ATR, the stop is too tight and gets hit by noise; above 3 ATR, the setup is rejected or the size drops sharply. |
+| `volatility` | entry − z·σ_daily·√(holding days)·entry, with z = 2 and holding days = the time-stop days |
+| **`composite` (default)** | Structural stop: the swing low if it is below the entry, otherwise the strongest support below the entry, minus 0.25·ATR. The distance is clamped to **[1.0·ATR, 3.0·ATR]**: below 1 ATR the stop is widened to 1 ATR (too tight gets hit by noise); above 3 ATR the stop is kept but the plan is not actionable (warning `stop_too_wide`). With no structural level it falls back to the `atr` stop (warning `no_structural_level`). |
 
-Risk per share: **R = |entry − stop|**.
+Risk per share: **R = |entry − stop|**, computed from the rounded prices (§5.6).
 
 ### 5.3 Exits (profit targets, trailing and time stops)
 
-- **Targets:** T_k = entry ± m_k·R (default m = 1.5, 3.0). Each target **snaps down** to just below the first resistance between entry and T_k (resistance − 0.1·ATR). On position or long-term horizons, the analyst mean price target or DCF fair value can serve as the final target.
-- **Scale-out:** sell 50% at T1, then move the stop to breakeven. Let the remainder run to T2 or the trailing stop.
+- **Targets:** T_k = entry ± m_k·R (default m = 1.5, 3.0). If there is resistance between the previous target (or the entry) and T_k, the target **snaps down** to just below the highest such resistance (resistance − 0.1·ATR). On position or long-term horizons, the analyst mean price target (else the DCF fair value) replaces the final target when it lies beyond the previous one.
+- **Scale-out:** the position is split evenly across the targets (50% / 50% by default). After T1, move the stop to breakeven. Let the remainder run to the last target or the trailing stop.
 - **Trailing stop:** Chandelier exit, highest high since entry − 3·ATR. It activates at +1R.
-- **Time stop:** exit if the price hasn't reached +0.5R within N bars (swing: 10 trading days).
+- **Time stop:** exit if the price hasn't reached +0.5R within N trading days (`timeStopDays`, else intraday 1, swing 10, position 30, long_term 90).
 - **Signal exit:** a later analysis run that flips to sell or strong_sell closes the position.
 
 **Quality gates:**
 - Weighted reward:risk = Σ(exitFractionₖ · m_k) must be ≥ `minRewardRisk` (default 2.0); otherwise `actionable=false` with the warning `reward_risk_below_min`.
-- Expected value: EV_R = p·RR − (1 − p), where *p* is the calibrated win probability from C (or the cold-start mapping in §4). The plan must have EV_R > 0; otherwise `actionable=false` with the warning `negative_expected_value`.
+- Expected value: EV_R = p·RR − (1 − p), where *p* is the calibrated win probability from C (or the cold-start mapping in §4). The plan must have EV_R > 0; otherwise `actionable=false` with the warning `negative_expected_value`. With no confidence at all (the stateless calculator), EV is not computed and this gate is skipped.
+
+**Warnings.** These make a plan not actionable: `reward_risk_below_min`, `negative_expected_value`, `stop_too_wide`, `position_size_zero`, `short_not_allowed`. These are informational: `no_structural_level`, `low_liquidity`, `earnings_within_horizon` (an earnings date inside the time-stop window; the consolidation veto decides whether that blocks the trade).
 
 ### 5.4 Position sizing
 
@@ -298,7 +302,7 @@ shares_liq  = floor( 0.01 · ADV20 )                 # ≤1% of average daily vo
 shares      = floor( min(shares_risk, shares_cap, shares_liq) · riskModifier )   # riskModifier from the risk agent (0.5–1.0)
 ```
 
-`cappedBy` names whichever of the three terms is smallest (`risk_budget`, `max_position` or `liquidity`). All prices in a plan are rounded to the instrument's `tick_size`.
+`cappedBy` names whichever of the three terms is smallest (`risk_budget`, `max_position` or `liquidity`). Without an account equity, no sizing is computed.
 
 ### 5.5 Worked example (long, swing)
 
@@ -309,17 +313,28 @@ Inputs:
 
 | Step | Calculation | Result |
 |---|---|---|
-| Strategy | Price 100.00 is 0.8·ATR above EMA20 (> 0.5·ATR) in an uptrend → default `pullback` | |
-| Entry (pullback) | 98.00 ± 0.625 → zone 97.38–98.63 (above support 96) | Limit **98.00** |
-| Structural stop | 95.80 − 0.625 | 95.18 |
-| Clamp check | 98.00 − 95.18 = 2.83 = 1.13·ATR (inside [1, 3]) | Stop **95.18**, R = 2.83 |
-| T1 | 98 + 1.5·2.83 = 102.24; no resistance in between | **102.24** (1.5R, sell 50%) |
-| T2 | 98 + 3·2.83 = 106.48; snaps to resistance 105.50 − 0.25 | **105.25** (2.57R, sell 50%) |
-| Reward:risk | 0.5·1.5 + 0.5·2.57 | **2.03** ✓ (≥ 2.0) |
+| Strategy | Price 100.00 is 0.8·ATR above EMA20 (> 0.25·ATR, above the zone) → default `pullback` | |
+| Entry (pullback) | 98.00 ± 0.625 → zone 97.375–98.625 (above support 96) | Limit **98.00**, zone 97.38–98.63 |
+| Structural stop | swing low 95.80 − 0.625 = 95.175, rounded away from the entry | 95.17 |
+| Clamp check | 98.00 − 95.17 = 2.83 = 1.13·ATR (inside [1, 3]) | Stop **95.17**, R = 2.83 |
+| T1 | 98 + 1.5·2.83 = 102.245; no resistance in between; rounded toward the entry | **102.24** (1.50R, sell 50%) |
+| T2 | 98 + 3·2.83 = 106.49; highest resistance in between is 105.50 → 105.50 − 0.25 | **105.25** (2.56R, sell 50%) |
+| Reward:risk | 0.5·1.50 + 0.5·2.56 | **2.03** ✓ (≥ 2.0) |
 | EV (p = 0.55, e.g. cold-start C = 0.75) | 0.55·2.03 − 0.45 | **+0.67R** ✓ |
-| Size | risk budget: 1000/2.83 = 353 sh; cap: 10,000/98 = 102 sh | **102 shares** (~$9,996, risk ≈ $288), `cappedBy: max_position` |
+| Size | risk budget: 1000/2.83 = 353 sh; cap: 10,000/98 = 102 sh | **102 shares** ($9,996, risk $288.66), `cappedBy: max_position` |
 | Trailing stop | Chandelier 3·ATR, activates at 100.83 (+1R) | |
 | Time stop | 10 trading days | |
+
+This example is a golden test (`backend/tests/tradeplan/test_golden.py`); the numbers above must match the engine exactly.
+
+### 5.6 Rounding
+
+All prices are rounded to the instrument's `tick_size` so the plan is never more aggressive than computed:
+- stops round **away** from the entry (the risk can only get wider)
+- targets round **toward** the entry
+- entries and zone edges round to the nearest tick (half up)
+
+R, R-multiples, reward:risk and sizing are computed from the rounded prices, so every number in a plan agrees with the prices shown.
 
 ## 6. Monitoring, evaluation and operations
 
