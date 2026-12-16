@@ -9,3 +9,4 @@ dist/
 .env
 infra/.env
 node_modules/
+backend/pytest.log

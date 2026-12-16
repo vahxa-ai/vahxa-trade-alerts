@@ -45,6 +45,7 @@ packages = ["src/advisor"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # tests import shared constants from tests.conftest
 addopts = "-q"
 
 [tool.ruff]

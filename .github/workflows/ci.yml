@@ -26,7 +26,13 @@ jobs:
         run: python scripts/gen_contracts.py --check
       - name: Tests
         working-directory: backend
-        run: pytest
+        run: |
+          set -o pipefail
+          pytest -rfE --tb=short 2>&1 | tee pytest.log
+      - name: Annotate test failures
+        if: failure()
+        working-directory: backend
+        run: python ../scripts/ci_annotate.py pytest.log backend/
 
   asyncapi:
     runs-on: ubuntu-latest
@@ -80,4 +86,10 @@ jobs:
           EOF
       - name: Database integration tests
         working-directory: backend
-        run: pytest tests/db -rs
+        run: |
+          set -o pipefail
+          pytest tests/db -rsfE --tb=short 2>&1 | tee pytest.log
+      - name: Annotate test failures
+        if: failure()
+        working-directory: backend
+        run: python ../scripts/ci_annotate.py pytest.log backend/
