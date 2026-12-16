@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     # Seconds to wait for each dependency in /v1/health.
     health_check_timeout: float = 2.0
 
+    # OIDC access-token validation. Without issuer and audience every protected endpoint answers 503:
+    # there is deliberately no switch that turns authentication off.
+    auth_issuer: str | None = None  # e.g. http://localhost:8081/realms/advisor
+    auth_audience: str | None = None  # Keycloak needs an audience mapper to put this in `aud`
+    auth_jwks_url: str | None = None  # default: jwks_uri from the issuer's discovery document
+    auth_roles_claim: str = "realm_access.roles"  # dotted path to a list of role names
+    auth_algorithms: list[str] = ["RS256", "ES256"]
+    auth_leeway_s: int = 30  # clock skew allowed on exp/nbf/iat
+
 
 @lru_cache
 def get_settings() -> Settings:

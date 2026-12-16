@@ -27,7 +27,7 @@ D1–D3 are adopted and the specs updated to match. D4–D9 are still open: they
 | D4 | Launch data providers | Open, blocks Phase 1 production work | Proposed: Yahoo + SEC EDGAR + FRED in dev; Polygon or Tiingo + FMP in production |
 | D5 | Live quote source | Open, blocks Phase 5 | Proposed: provider WebSocket feed with a polling fallback |
 | D6 | LLM provider / models | Open, blocks Phase 4 | One provider for v1; model stored per agent in `agent_definition.model` |
-| D7 | Identity provider | Open, blocks Phase 2 auth | Keycloak in local dev; production IdP to be confirmed |
+| D7 | Identity provider | Open, no longer blocks Phase 2 | Token validation is provider-neutral (OIDC discovery/JWKS, configurable roles claim); Keycloak in local dev; production IdP to be confirmed |
 | D8 | Hosting | Open, blocks Phase 7 | Kubernetes or a managed container platform |
 | D9 | Regulatory position | Open, blocks external launch | Legal opinion needed before anyone outside the team sees a recommendation |
 
@@ -334,4 +334,22 @@ The engine needs no infrastructure, so it was built ahead of Phases 1–2.
 | Price convention: OHLC split-adjusted, `adj_close` dividend-adjusted | Decided, documented | `schema.sql`, `openapi.yaml` (`adjusted`) |
 | Integration tests on a fresh migrated TimescaleDB per session, rolled back per test | Written; run in CI only (no local Postgres) | `backend/tests/db/` |
 | CI on every branch push; database job runs migrations and integration tests, and fails rather than skips | Done | `.github/workflows/ci.yml` |
-| `GET …/bars`, `GET …/indicators`, `POST /v1/trade-plans/compute` endpoints | To do: next, together with authentication (D7) | |
+| `GET …/bars`, `GET …/indicators`, `POST /v1/trade-plans/compute` endpoints | Done (see below) | |
+
+### Phase 2 (pulled forward): authentication and first endpoints
+
+| Item | Status | Where |
+|---|---|---|
+| Role matrix: `x-required-role` on every operation (from UI_SPEC §1–2), 401 on all bearer operations, new `Forbidden` (403) response | Done | `specs/openapi.yaml` |
+| OIDC access-token validation: signature via JWKS (discovery or explicit URL), issuer, audience, lifetime with 30 s leeway, asymmetric algorithms only, ID/refresh tokens refused | Done | `backend/src/advisor/api/auth.py` |
+| JWKS cache: 1 h TTL, refetch on unknown key at most once a minute, keeps old keys if the IdP is down | Done | same |
+| Hierarchical roles (admin ⊃ analyst ⊃ viewer), `require(role)` dependency; 401 / 403 / 503 as problem+json | Done | same |
+| Test that every implemented route enforces the spec's role, and that every bearer operation declares one | Done | `backend/tests/api/test_auth.py` |
+| `GET /v1/me` (no preferences yet) | Done | `api/me.py` |
+| `GET /v1/market-data/{symbol}/bars` | Done | `api/market_data.py` |
+| `GET /v1/market-data/{symbol}/indicators`: up to 400 warm-up bars so values match full history; nulls inside warm-up; at most 5,000 points | Done | same |
+| `POST /v1/trade-plans/compute` (last stored close as price; no confidence, so no EV gate) | Done | `api/trade_plans.py` |
+| Symbols are case-insensitive (upper-cased) | Decided | same |
+| Keycloak dev realm (roles, web + CLI clients with `advisor-api` audience, one user per role) and compose wiring | Written; **not yet run** | `infra/keycloak/`, `infra/docker-compose.yml` |
+| Stale-data warning on computed plans (needs the exchange calendar) | To do | |
+| `vwap` in `getBars`; API-key (`X-API-Key`) authentication for service clients | To do | |

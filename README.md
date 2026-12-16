@@ -42,6 +42,24 @@ curl http://localhost:8080/v1/health
 
 `migrate` applies the Alembic migrations before `api` starts. Defaults are dev-only; copy `infra/.env.example` to `infra/.env` to change them.
 
+### Signing in
+
+Every endpoint except `/v1/health` needs an OIDC access token, and each operation's minimum role is
+`x-required-role` in `specs/openapi.yaml` (viewer < analyst < admin). Locally, Keycloak imports the
+`advisor` realm from `infra/keycloak/` with one dev-only user per role (`viewer`/`viewer-dev`,
+`analyst`/`analyst-dev`, `admin`/`admin-dev`). To get a token from the command line:
+
+```sh
+TOKEN=$(curl -s http://localhost:8081/realms/advisor/protocol/openid-connect/token \
+  -d grant_type=password -d client_id=advisor-dev-cli -d username=analyst -d password=analyst-dev \
+  | python -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/v1/me
+```
+
+Without `ADVISOR_AUTH_ISSUER` and `ADVISOR_AUTH_AUDIENCE` the API answers 503 on protected
+endpoints; there is no setting that turns authentication off. The local stack, including the
+Keycloak realm import, has not been run yet.
+
 ## Schema changes
 
 Add a new Alembic migration under `backend/migrations/versions/` and mirror the change in `specs/schema.sql`. Never edit an applied migration.

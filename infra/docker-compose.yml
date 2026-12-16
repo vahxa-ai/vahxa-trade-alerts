@@ -12,6 +12,10 @@ x-backend-env: &backend-env
   ADVISOR_DATABASE_URL: postgresql+psycopg://advisor:${POSTGRES_PASSWORD:-advisor-dev}@postgres:5432/advisor
   ADVISOR_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
   ADVISOR_CURSOR_SECRET: ${ADVISOR_CURSOR_SECRET:-dev-only-change-me}
+  # Tokens carry the browser-facing issuer; the API fetches keys over the compose network.
+  ADVISOR_AUTH_ISSUER: http://localhost:8081/realms/advisor
+  ADVISOR_AUTH_AUDIENCE: advisor-api
+  ADVISOR_AUTH_JWKS_URL: http://keycloak:8080/realms/advisor/protocol/openid-connect/certs
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
   OTEL_SERVICE_NAME: advisor-api
 
@@ -102,11 +106,17 @@ services:
 
   keycloak:
     # OIDC identity provider for local development (D7 decides production)
+    # Realm "advisor" (roles, clients, dev users) is imported from ./keycloak on first start.
     image: quay.io/keycloak/keycloak:26.0
-    command: start-dev
+    command: ["start-dev", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin-dev}
+      # Same issuer in every token, however Keycloak is reached; back channel uses the request host.
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
     ports: ["8081:8080"]
 
   vault:

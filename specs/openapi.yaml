@@ -74,6 +74,7 @@ paths:
     get:
       tags: [Data Sources]
       operationId: listDataSources
+      x-required-role: admin
       summary: List configured data providers
       parameters:
         - name: category
@@ -83,6 +84,7 @@ paths:
           in: query
           schema: { type: boolean }
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Data sources
           content:
@@ -98,6 +100,7 @@ paths:
     post:
       tags: [Data Sources]
       operationId: createDataSource
+      x-required-role: admin
       summary: Register a data provider
       description: Credentials are written to the secrets vault; only a reference is stored.
       requestBody:
@@ -106,6 +109,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/DataSourceCreate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Created
           headers:
@@ -122,8 +127,11 @@ paths:
     get:
       tags: [Data Sources]
       operationId: getDataSource
+      x-required-role: admin
       summary: Get a data provider
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Data source
           content:
@@ -133,6 +141,7 @@ paths:
     patch:
       tags: [Data Sources]
       operationId: updateDataSource
+      x-required-role: admin
       summary: Update provider settings (priority, rate limits, credentials, enabled)
       requestBody:
         required: true
@@ -140,6 +149,8 @@ paths:
           application/merge-patch+json:
             schema: { $ref: '#/components/schemas/DataSourceUpdate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated
           content:
@@ -149,8 +160,11 @@ paths:
     delete:
       tags: [Data Sources]
       operationId: deleteDataSource
+      x-required-role: admin
       summary: Remove a data provider
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -160,8 +174,11 @@ paths:
     post:
       tags: [Data Sources]
       operationId: testDataSource
+      x-required-role: admin
       summary: Test connectivity and credentials
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Test result
           content:
@@ -174,11 +191,14 @@ paths:
     get:
       tags: [Data Sources]
       operationId: getDataSourceUsage
+      x-required-role: admin
       summary: API quota usage and error rates for a provider
       parameters:
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Usage
           content:
@@ -190,6 +210,7 @@ paths:
     get:
       tags: [Ingestion]
       operationId: listIngestionJobs
+      x-required-role: admin
       summary: List ingestion jobs
       parameters:
         - name: status
@@ -201,6 +222,8 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Jobs
           content:
@@ -216,6 +239,7 @@ paths:
     post:
       tags: [Ingestion]
       operationId: createIngestionJob
+      x-required-role: admin
       summary: Start an on-demand ingestion job
       description: |
         Pulls the requested data types for the given symbols from the chosen providers
@@ -240,6 +264,8 @@ paths:
                   sources: [yahoo_finance, polygon]
                   mode: backfill
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Accepted
           headers:
@@ -256,8 +282,11 @@ paths:
     get:
       tags: [Ingestion]
       operationId: getIngestionJob
+      x-required-role: admin
       summary: Get job status and stats
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Job
           content:
@@ -271,8 +300,11 @@ paths:
     post:
       tags: [Ingestion]
       operationId: cancelIngestionJob
+      x-required-role: admin
       summary: Cancel a running job
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Cancellation requested
           content:
@@ -286,8 +318,11 @@ paths:
     get:
       tags: [Ingestion]
       operationId: listIngestionJobErrors
+      x-required-role: admin
       summary: Per-symbol / per-provider errors of a job
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Errors
           content:
@@ -303,8 +338,11 @@ paths:
     get:
       tags: [Ingestion]
       operationId: listIngestionSchedules
+      x-required-role: admin
       summary: List recurring ingestion schedules
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Schedules
           content:
@@ -318,6 +356,7 @@ paths:
     post:
       tags: [Ingestion]
       operationId: createIngestionSchedule
+      x-required-role: admin
       summary: Create a recurring ingestion schedule (cron)
       requestBody:
         required: true
@@ -325,6 +364,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/IngestionScheduleCreate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Created
           content:
@@ -340,6 +381,7 @@ paths:
     patch:
       tags: [Ingestion]
       operationId: updateIngestionSchedule
+      x-required-role: admin
       summary: Update or pause a schedule
       requestBody:
         required: true
@@ -347,6 +389,8 @@ paths:
           application/merge-patch+json:
             schema: { $ref: '#/components/schemas/IngestionScheduleCreate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated
           content:
@@ -355,8 +399,11 @@ paths:
     delete:
       tags: [Ingestion]
       operationId: deleteIngestionSchedule
+      x-required-role: admin
       summary: Delete a schedule
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Deleted }
 
   /v1/ingestion/webhooks/{sourceId}:
@@ -385,6 +432,7 @@ paths:
     get:
       tags: [Instruments]
       operationId: searchInstruments
+      x-required-role: viewer
       summary: Search instruments by symbol, name, exchange or sector
       parameters:
         - name: q
@@ -402,6 +450,8 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Instruments
           content:
@@ -421,8 +471,11 @@ paths:
     get:
       tags: [Instruments]
       operationId: getInstrument
+      x-required-role: viewer
       summary: Instrument reference data
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Instrument
           content:
@@ -437,7 +490,12 @@ paths:
     get:
       tags: [Market Data]
       operationId: getBars
+      x-required-role: viewer
       summary: Historical OHLCV bars
+      description: |
+        Bars in ascending time order with `from <= t <= to`. With `from`, the first `limit` bars from
+        `from` are returned; without it, the most recent `limit` bars up to `to` (or now).
+        Requires the `viewer` role.
       parameters:
         - name: interval
           in: query
@@ -453,6 +511,8 @@ paths:
           schema: { type: boolean, default: true }
         - $ref: '#/components/parameters/Limit'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Bars
           content:
@@ -466,8 +526,11 @@ paths:
     get:
       tags: [Market Data]
       operationId: getQuote
+      x-required-role: viewer
       summary: Latest quote (cached; real-time stream via AsyncAPI)
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Quote
           content:
@@ -478,6 +541,7 @@ paths:
     get:
       tags: [Market Data]
       operationId: getQuotesBatch
+      x-required-role: viewer
       summary: Latest quotes for many symbols
       parameters:
         - name: symbols
@@ -490,6 +554,8 @@ paths:
             maxItems: 200
             items: { type: string }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Quotes
           content:
@@ -507,11 +573,14 @@ paths:
     get:
       tags: [Market Data]
       operationId: getCorporateActions
+      x-required-role: viewer
       summary: Splits, dividends and earnings dates
       parameters:
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Corporate actions
           content:
@@ -530,6 +599,7 @@ paths:
     get:
       tags: [Fundamentals]
       operationId: getFinancialStatements
+      x-required-role: viewer
       summary: Income statement, balance sheet, cash flow
       parameters:
         - name: statement
@@ -548,6 +618,8 @@ paths:
           in: query
           schema: { type: integer, minimum: 1, maximum: 40, default: 8 }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Statements
           content:
@@ -566,8 +638,11 @@ paths:
     get:
       tags: [Fundamentals]
       operationId: getKeyMetrics
+      x-required-role: viewer
       summary: Valuation, profitability, growth and leverage ratios
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Metrics
           content:
@@ -580,8 +655,11 @@ paths:
     get:
       tags: [Fundamentals]
       operationId: getAnalystEstimates
+      x-required-role: viewer
       summary: Consensus EPS / revenue estimates and price targets
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Estimates
           content:
@@ -594,6 +672,7 @@ paths:
     get:
       tags: [Fundamentals]
       operationId: listFilings
+      x-required-role: viewer
       summary: Regulatory filings (10-K, 10-Q, 8-K ...)
       parameters:
         - name: formType
@@ -601,6 +680,8 @@ paths:
           schema: { type: string, examples: ['10-K'] }
         - $ref: '#/components/parameters/Limit'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Filings
           content:
@@ -617,6 +698,7 @@ paths:
     get:
       tags: [News]
       operationId: searchNews
+      x-required-role: viewer
       summary: Search stored news with sentiment scores
       parameters:
         - name: symbols
@@ -638,6 +720,8 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Articles
           content:
@@ -660,8 +744,11 @@ paths:
     get:
       tags: [News]
       operationId: getNewsArticle
+      x-required-role: viewer
       summary: Get one article
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Article
           content:
@@ -675,6 +762,7 @@ paths:
     get:
       tags: [News]
       operationId: getSentimentTimeseries
+      x-required-role: viewer
       summary: Aggregated sentiment time series for a symbol
       parameters:
         - name: bucket
@@ -683,6 +771,8 @@ paths:
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Sentiment series
           content:
@@ -694,6 +784,7 @@ paths:
     get:
       tags: [Analysis]
       operationId: listAnalysisRuns
+      x-required-role: viewer
       summary: List analysis runs
       parameters:
         - name: symbol
@@ -707,6 +798,8 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Runs
           content:
@@ -722,6 +815,7 @@ paths:
     post:
       tags: [Analysis]
       operationId: createAnalysisRun
+      x-required-role: analyst
       summary: Trigger multi-agent analysis
       description: |
         The orchestrator ensures data freshness (optionally triggering ingestion), fans out
@@ -750,6 +844,8 @@ paths:
                     maxPositionPct: 10
                   callbackUrl: https://client.example.com/hooks/analysis
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Accepted
           headers:
@@ -770,6 +866,8 @@ paths:
                   application/json:
                     schema: { $ref: '#/components/schemas/AnalysisRun' }
               responses:
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '403': { $ref: '#/components/responses/Forbidden' }
                 '200': { description: Acknowledged }
 
   /v1/analysis/runs/{runId}:
@@ -778,8 +876,11 @@ paths:
     get:
       tags: [Analysis]
       operationId: getAnalysisRun
+      x-required-role: viewer
       summary: Run status, per-agent results and consolidated output
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Run
           content:
@@ -793,8 +894,11 @@ paths:
     post:
       tags: [Analysis]
       operationId: cancelAnalysisRun
+      x-required-role: analyst
       summary: Cancel a run
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '202':
           description: Cancellation requested
           content:
@@ -811,8 +915,11 @@ paths:
     get:
       tags: [Analysis]
       operationId: getAgentResult
+      x-required-role: viewer
       summary: Detailed result of one agent including MCP tool calls
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Agent result
           content:
@@ -826,8 +933,11 @@ paths:
     get:
       tags: [Analysis]
       operationId: getRunTrace
+      x-required-role: analyst
       summary: Full orchestration trace (steps, tool calls, latencies, token usage)
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Trace
           content:
@@ -845,8 +955,11 @@ paths:
     get:
       tags: [Agents & Tools]
       operationId: listAgents
+      x-required-role: admin
       summary: Registered agents, models, weights and bound MCP tools
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Agents
           content:
@@ -867,6 +980,7 @@ paths:
     patch:
       tags: [Agents & Tools]
       operationId: updateAgent
+      x-required-role: admin
       summary: Update agent config (model, prompt version, consolidation weight, tools)
       requestBody:
         required: true
@@ -874,6 +988,8 @@ paths:
           application/merge-patch+json:
             schema: { $ref: '#/components/schemas/AgentDefinitionUpdate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated
           content:
@@ -884,8 +1000,11 @@ paths:
     get:
       tags: [Agents & Tools]
       operationId: listMcpServers
+      x-required-role: admin
       summary: Registered MCP servers and health
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: MCP servers
           content:
@@ -899,6 +1018,7 @@ paths:
     post:
       tags: [Agents & Tools]
       operationId: registerMcpServer
+      x-required-role: admin
       summary: Register an MCP server (tools are discovered via tools/list)
       requestBody:
         required: true
@@ -906,6 +1026,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/McpServerCreate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Registered
           content:
@@ -921,8 +1043,11 @@ paths:
     get:
       tags: [Agents & Tools]
       operationId: listMcpTools
+      x-required-role: admin
       summary: Tools exposed by an MCP server
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Tools
           content:
@@ -939,6 +1064,7 @@ paths:
     get:
       tags: [Recommendations]
       operationId: listRecommendations
+      x-required-role: viewer
       summary: List recommendations
       parameters:
         - name: symbol
@@ -981,6 +1107,8 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Recommendations
           content:
@@ -1000,8 +1128,11 @@ paths:
     get:
       tags: [Recommendations]
       operationId: getRecommendation
+      x-required-role: viewer
       summary: Recommendation with rationale and agent breakdown
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Recommendation
           content:
@@ -1011,6 +1142,7 @@ paths:
     patch:
       tags: [Recommendations]
       operationId: updateRecommendationStatus
+      x-required-role: analyst
       summary: Accept, reject or close a recommendation (human-in-the-loop)
       description: |
         Allowed manual transitions: `proposed → accepted`, `proposed → rejected` (a `note` is required),
@@ -1029,6 +1161,8 @@ paths:
                 status: { $ref: '#/components/schemas/RecommendationStatus' }
                 note: { type: string, maxLength: 2000 }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated
           content:
@@ -1043,8 +1177,11 @@ paths:
     get:
       tags: [Recommendations]
       operationId: getRecommendationPerformance
+      x-required-role: viewer
       summary: Realized/unrealized outcome vs. the trade plan
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Performance
           content:
@@ -1058,8 +1195,11 @@ paths:
     get:
       tags: [Trade Plans]
       operationId: getTradePlan
+      x-required-role: viewer
       summary: Entry, stop loss, targets and position size for a recommendation
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Trade plan
           content:
@@ -1069,12 +1209,15 @@ paths:
     post:
       tags: [Trade Plans]
       operationId: regenerateTradePlan
+      x-required-role: analyst
       summary: Recompute the trade plan with new parameters or fresh prices
       requestBody:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/TradePlanParams' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: New trade plan (previous version retained)
           content:
@@ -1085,11 +1228,13 @@ paths:
     post:
       tags: [Trade Plans]
       operationId: computeTradePlan
+      x-required-role: analyst
       summary: Stateless trade-plan calculator
       description: |
         Computes entry zone, stop loss, targets and position size for a symbol and
-        direction without a full analysis run. Uses stored bars to derive ATR,
-        swing points, support/resistance and volatility.
+        direction without a full analysis run. Uses the last 300 stored daily bars (as traded) to
+        derive ATR, swing points, support/resistance and volatility. Without a confidence there is
+        no expected value, so that gate is skipped. Requires the `analyst` role.
       requestBody:
         required: true
         content:
@@ -1114,6 +1259,8 @@ paths:
                 accountEquity: 50000
                 riskPerTradePct: 1.0
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Trade plan
           content:
@@ -1126,8 +1273,11 @@ paths:
     get:
       tags: [Watchlists]
       operationId: listWatchlists
+      x-required-role: viewer
       summary: List watchlists
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Watchlists
           content:
@@ -1141,6 +1291,7 @@ paths:
     post:
       tags: [Watchlists]
       operationId: createWatchlist
+      x-required-role: analyst
       summary: Create a watchlist (optionally with auto-analysis schedule)
       requestBody:
         required: true
@@ -1148,6 +1299,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/WatchlistCreate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Created
           content:
@@ -1163,8 +1316,11 @@ paths:
     get:
       tags: [Watchlists]
       operationId: getWatchlist
+      x-required-role: viewer
       summary: Get a watchlist
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Watchlist
           content:
@@ -1174,6 +1330,7 @@ paths:
     put:
       tags: [Watchlists]
       operationId: replaceWatchlist
+      x-required-role: analyst
       summary: Replace a watchlist
       requestBody:
         required: true
@@ -1181,6 +1338,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/WatchlistCreate' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Updated
           content:
@@ -1189,8 +1348,11 @@ paths:
     delete:
       tags: [Watchlists]
       operationId: deleteWatchlist
+      x-required-role: analyst
       summary: Delete a watchlist
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Deleted }
 
   # ---------------------------------------------------------------- User (UI support)
@@ -1198,6 +1360,7 @@ paths:
     get:
       tags: [User]
       operationId: getCurrentUser
+      x-required-role: authenticated
       summary: Current user profile, roles and preferences
       responses:
         '200':
@@ -1211,8 +1374,11 @@ paths:
     get:
       tags: [User]
       operationId: getPreferences
+      x-required-role: viewer
       summary: UI and risk preferences
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Preferences
           content:
@@ -1221,6 +1387,7 @@ paths:
     put:
       tags: [User]
       operationId: updatePreferences
+      x-required-role: viewer
       summary: Replace UI and risk preferences
       requestBody:
         required: true
@@ -1228,6 +1395,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UserPreferences' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Saved
           content:
@@ -1239,8 +1408,11 @@ paths:
     get:
       tags: [Dashboard]
       operationId: getDashboardSummary
+      x-required-role: viewer
       summary: Aggregated data for the home dashboard (one round trip)
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Summary
           content:
@@ -1252,6 +1424,7 @@ paths:
     get:
       tags: [Alerts]
       operationId: listAlerts
+      x-required-role: viewer
       summary: Alert history (entry triggered, stop hit, target hit, ...)
       parameters:
         - name: symbol
@@ -1273,6 +1446,8 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Alerts
           content:
@@ -1290,6 +1465,7 @@ paths:
     post:
       tags: [Alerts]
       operationId: acknowledgeAlerts
+      x-required-role: viewer
       summary: Mark several alerts, or all of them, as read for the current user
       requestBody:
         required: true
@@ -1307,6 +1483,8 @@ paths:
                   description: Acknowledge every unacknowledged alert up to `before`
                 before: { type: string, format: date-time }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Acknowledged
           content:
@@ -1325,8 +1503,11 @@ paths:
     post:
       tags: [Alerts]
       operationId: acknowledgeAlert
+      x-required-role: viewer
       summary: Mark an alert as read for the current user
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Acknowledged
           content:
@@ -1340,7 +1521,15 @@ paths:
     get:
       tags: [Market Data]
       operationId: getIndicatorSeries
+      x-required-role: viewer
       summary: Indicator series for chart overlays and sub-panes
+      description: |
+        Computed on split- and dividend-adjusted bars. At most 5,000 points. Points cover `from <= t <= to`; without `from`,
+        the most recent 500 bars up to `to`. Up to 400 earlier bars are used for warm-up, so values at
+        `from` match a series computed over the full history; points still inside the warm-up are null.
+        Supported names: `sma_<n>`, `ema_<n>`, `rsi_<n>`, `atr_<n>`, `adx_<n>` (adds `plus_di_<n>`,
+        `minus_di_<n>`), `macd` (`macd.line`, `macd.signal`, `macd.hist`) and `obv`; 2 ≤ n ≤ 400.
+        Requires the `viewer` role.
       parameters:
         - name: interval
           in: query
@@ -1358,6 +1547,8 @@ paths:
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Indicator series
           content:
@@ -1369,6 +1560,7 @@ paths:
     get:
       tags: [Performance]
       operationId: getPerformanceSummary
+      x-required-role: viewer
       summary: Recommendation track record, grouped, with calibration bins
       parameters:
         - name: groupBy
@@ -1384,6 +1576,8 @@ paths:
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Performance summary
           content:
@@ -1436,6 +1630,7 @@ components:
       name: symbol
       in: path
       required: true
+      description: Case-insensitive; responses use the upper-case symbol.
       schema: { type: string, pattern: '^[A-Za-z0-9.\-^=:]{1,20}$', examples: [AAPL] }
     From:
       name: from
@@ -1462,6 +1657,11 @@ components:
   responses:
     BadRequest:
       description: Invalid request
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Authenticated, but without the role the operation requires (see `x-required-role`)
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -2462,13 +2662,14 @@ components:
               items: { $ref: '#/components/schemas/AlertKind' }
     UserProfile:
       type: object
-      required: [id, email, roles]
+      required: [id, roles]
       properties:
-        id: { type: string }
-        email: { type: string, format: email }
+        id: { type: string, description: Subject (`sub`) of the access token }
+        email: { type: string, format: email, description: Absent for service accounts }
         name: { type: string }
         roles:
           type: array
+          description: Effective roles. Roles are hierarchical, so admin also lists analyst and viewer.
           items: { $ref: '#/components/schemas/Role' }
         preferences: { $ref: '#/components/schemas/UserPreferences' }
     AlertKind:

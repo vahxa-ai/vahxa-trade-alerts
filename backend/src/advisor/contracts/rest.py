@@ -1533,10 +1533,13 @@ class UserProfile(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    id: str
-    email: EmailStr
+    id: str = Field(..., description="Subject (`sub`) of the access token")
+    email: EmailStr | None = Field(None, description="Absent for service accounts")
     name: str | None = None
-    roles: list[Role]
+    roles: list[Role] = Field(
+        ...,
+        description="Effective roles. Roles are hierarchical, so admin also lists analyst and viewer.",
+    )
     preferences: UserPreferences | None = None
 
 
