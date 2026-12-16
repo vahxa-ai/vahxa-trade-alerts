@@ -19,7 +19,7 @@ def test_specs_validate():
     assert _load_script("validate_specs").main() == 0
 
 
-def test_initial_migration_creates_every_table_in_schema():
+def test_migrations_create_every_table_in_schema():
     def tables(path: Path) -> set[str]:
         stmts = pglast.parse_sql(path.read_text(encoding="utf-8"))
         return {
@@ -29,7 +29,9 @@ def test_initial_migration_creates_every_table_in_schema():
         }
 
     schema = tables(ROOT / "specs" / "schema.sql")
-    migrated = tables(ROOT / "backend" / "migrations" / "versions" / "0001_initial.sql")
-    assert "user_preferences" in schema and "alert_ack" in schema
-    # Later migrations may add tables; until then the initial migration must match the spec exactly.
+    migrated: set[str] = set()
+    for sql in sorted((ROOT / "backend" / "migrations" / "versions").glob("*.sql")):
+        migrated |= tables(sql)
+    assert "user_preferences" in schema and "idempotency_record" in schema
+    # Together the migrations create exactly the tables schema.sql documents.
     assert schema == migrated

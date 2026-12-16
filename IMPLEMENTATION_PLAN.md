@@ -286,8 +286,11 @@ Critical path: ingestion → read APIs/indicators → MCP tools → agents/orche
 | Local stack (Postgres/Timescale, Kafka, Schema Registry, Redis, MinIO, Temporal, Keycloak, Vault, Jaeger, API) | Written; **not yet run** | `infra/docker-compose.yml` |
 | Git repository and remote | Done | https://github.com/vahxa-ai/vahxa-trade-alerts |
 | CI (lint, specs, contract drift, tests, AsyncAPI, migrations on TimescaleDB) | Done: green on `main` | `.github/workflows/ci.yml` |
-| Kafka producer/consumer wrappers | To do (needs a running broker) | |
-| Idempotency-Key middleware | To do (needs the database) | |
+| Kafka producer/consumer wrappers: topic registry checked against `asyncapi.yaml`, CloudEvent publisher (idempotent producer, `acks=all`, key required), at-least-once consumer (commit after handling, retries with full-jitter backoff, `on_exhausted` for DLQ messages such as `IngestionFailed`) | Done; unit tests with fakes, integration tests on a real broker in CI (`kafka` job) | `backend/src/advisor/messaging/` |
+| Kafka topic provisioning (partitions, retention; compose has auto-create off) | To do | |
+| Schema Registry for event payloads | To do, with the event models | |
+| Idempotency-Key middleware: per caller, 24 h, replay with `Idempotent-Replayed`, 422 on reuse with another request, 409 while running, response stored before it is sent, 5xx/408/409/425/429 not stored, abandoned attempts taken over after 60 s | Done; Postgres store tested in CI | `backend/src/advisor/api/idempotency.py`, migration `0002` (`idempotency_record`) |
+| Purge expired `idempotency_record` rows (expired rows are already ignored and replaced) | To do, with the scheduler | |
 | OpenTelemetry setup and export | To do | |
 | Event models from `asyncapi.yaml` (Python and TypeScript) | To do | |
 

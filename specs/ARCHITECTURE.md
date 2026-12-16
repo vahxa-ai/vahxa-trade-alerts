@@ -88,7 +88,7 @@ class ProviderAdapter(Protocol):
 - Per-provider token-bucket rate limiter, keyed on `data_source.rate_limit_*`
 - Exponential backoff with jitter (3 attempts), then fall back to the next provider in the chain, then send to `ingestion.dlq`
 - Idempotent upserts keyed on the natural primary key
-- `Idempotency-Key` header on POST requests
+- `Idempotency-Key` header on POST requests: per caller, kept 24 h; retries replay the stored response, a reused key with a different request is refused (422), a duplicate while the first is running gets 409 (table `idempotency_record`)
 
 **Freshness SLA** (the orchestrator checks this before analysis):
 - Daily bars: up to date as of the last close

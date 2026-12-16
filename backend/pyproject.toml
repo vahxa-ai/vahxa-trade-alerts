@@ -19,6 +19,7 @@ dependencies = [
   "opentelemetry-sdk>=1.27",
   "numpy>=2.0",
   "PyJWT[crypto]>=2.9",
+  "aiokafka>=0.11",
 ]
 
 [project.optional-dependencies]

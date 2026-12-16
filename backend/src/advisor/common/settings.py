@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     database_url: str | None = None
 
     kafka_bootstrap_servers: str = "localhost:9092"
+    kafka_security_protocol: str = "PLAINTEXT"  # SASL_SSL in production (SASL/SCRAM over TLS)
+    kafka_sasl_mechanism: str | None = None  # e.g. SCRAM-SHA-512
+    kafka_sasl_username: str | None = None
+    kafka_sasl_password: SecretStr | None = None
+    kafka_ssl_cafile: str | None = None
     # CloudEvents `ce_type` prefix: <prefix>.<topic>.v<n>
     cloudevents_type_prefix: str = "com.vahxa.advisor"
 

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from advisor import __version__
 from advisor.api import health, market_data, me, trade_plans
 from advisor.api.auth import TokenVerifier
+from advisor.api.idempotency import IdempotencyMiddleware
 from advisor.common.problems import install_problem_handlers
 from advisor.common.settings import Settings, get_settings
 from advisor.db.engine import make_engine
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.health_checks["database"] = health.database_check(app.state.db_engine)
 
     install_problem_handlers(app)
+    app.add_middleware(IdempotencyMiddleware)
     for module in (health, me, market_data, trade_plans):
         app.include_router(module.router)
     return app

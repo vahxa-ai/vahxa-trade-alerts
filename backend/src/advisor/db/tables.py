@@ -7,7 +7,8 @@ here exists in ``specs/schema.sql`` with the same nullability, so the two cannot
 
 from __future__ import annotations
 
-from sqlalchemy import CHAR, Boolean, Column, DateTime, MetaData, Numeric, Table, Text
+from sqlalchemy import CHAR, Boolean, Column, DateTime, Integer, LargeBinary, MetaData, Numeric, Table, Text
+from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData()
 
@@ -41,4 +42,21 @@ price_bar = Table(
     Column("vwap", Numeric(18, 6)),
     Column("source", Text, nullable=False),
     Column("ingested_at", DateTime(timezone=True), nullable=False),
+)
+
+idempotency_record = Table(
+    "idempotency_record",
+    metadata,
+    Column("subject", Text, primary_key=True),
+    Column("key", Text, primary_key=True),
+    Column("request_hash", LargeBinary, nullable=False),
+    Column("method", Text, nullable=False),
+    Column("path", Text, nullable=False),
+    Column("state", Text, nullable=False),
+    Column("response_status", Integer),
+    Column("response_headers", JSONB),
+    Column("response_body", LargeBinary),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("locked_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
 )
